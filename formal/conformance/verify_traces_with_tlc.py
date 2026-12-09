@@ -66,10 +66,12 @@ def build_auth_trace_tla(mod_name: str, states: list[dict]) -> tuple[str, str]:
     for st in states:
         elem = (
             "[\n"
+            f"  initialized       |-> {tla_bool(st['initialized'])},\n"
             f"  active_admin_key  |-> {tla_str(st['active_admin_key'])},\n"
             f"  active_ro_key     |-> {tla_str(st['active_ro_key'])},\n"
+            f"  active_session    |-> {tla_str(st['active_session'])},\n"
             f"  allow_public_read |-> {tla_bool(st['allow_public_read'])},\n"
-            f"  revoked_keys      |-> {tla_str_set(st['revoked_keys'])},\n"
+            f"  revoked_creds     |-> {tla_str_set(st['revoked_creds'])},\n"
             f"  last_req          |-> [key |-> {tla_str(st['req_key'])}, action |-> {tla_str(st['req_action'])}],\n"
             f"  last_decision     |-> [allowed |-> {tla_bool(st['allowed'])}, status |-> {st['status']}, "
             f"role |-> {tla_str(st['role'])}, lock |-> {tla_str(st['lock'])}]\n"
@@ -85,30 +87,39 @@ Trace == {trace_literal}
 
 VARIABLES
     idx,
+    initialized,
     active_admin_key,
     active_ro_key,
+    active_session,
     allow_public_read,
-    revoked_keys,
+    revoked_creds,
     last_req,
     last_decision
 
 Auth == INSTANCE RustDocAuth
 
-vars == <<idx, active_admin_key, active_ro_key, allow_public_read, revoked_keys, last_req, last_decision>>
+vars == <<
+    idx, initialized, active_admin_key, active_ro_key, active_session,
+    allow_public_read, revoked_creds, last_req, last_decision
+>>
 
 BindState(s) ==
+    /\\ initialized       = s.initialized
     /\\ active_admin_key  = s.active_admin_key
     /\\ active_ro_key     = s.active_ro_key
+    /\\ active_session    = s.active_session
     /\\ allow_public_read = s.allow_public_read
-    /\\ revoked_keys      = s.revoked_keys
+    /\\ revoked_creds     = s.revoked_creds
     /\\ last_req          = s.last_req
     /\\ last_decision     = s.last_decision
 
 BindNextState(s) ==
+    /\\ initialized'       = s.initialized
     /\\ active_admin_key'  = s.active_admin_key
     /\\ active_ro_key'     = s.active_ro_key
+    /\\ active_session'    = s.active_session
     /\\ allow_public_read' = s.allow_public_read
-    /\\ revoked_keys'      = s.revoked_keys
+    /\\ revoked_creds'     = s.revoked_creds
     /\\ last_req'          = s.last_req
     /\\ last_decision'     = s.last_decision
 
@@ -130,32 +141,22 @@ TraceDone ==
 TraceNext == TraceStep \\/ TraceDone
 TraceSpec == TraceInit /\\ [][TraceNext]_vars
 
-TraceReachedEnd == (idx = Len(Trace)) => TRUE
 InvTypeOK == Auth!TypeOK
-InvNoWrite == Auth!NoWriteOrDdlWithoutActiveAdminKey
-InvRevoked == Auth!RotatedKeysImmediatelyRevoked
-InvPrivate == Auth!PrivateModeRejectsEmptyAndInvalidKeys
-InvNoDowngrade == Auth!InvalidNonEmptyKeyNeverDowngradesToPublicRead
-InvRo403 == Auth!ReadOnlyKeyGets403OnMutation
+InvUninit == Auth!UninitializedBlocksAllExceptStatusAndSetup
+InvNoReSetup == Auth!SetupNeverAllowedOnceInitialized
+InvNoWrite == Auth!NoWriteDdlOrStudioAdminWithoutAdminCred
+InvRevoked == Auth!RotatedOrLoggedOutCredsImmediatelyRevoked
+InvPrivate == Auth!PrivateModeRejectsAnonymousReads
+InvNoDowngrade == Auth!InvalidNonEmptyCredNeverDowngradesToPublicRead
+InvRo403 == Auth!ReadOnlyKeyGets403OnMutationAndStudioAdmin
 InvLock == Auth!LockDisciplineInvariant
 =============================================================================
 """
     cfg = """SPECIFICATION TraceSpec
-PROPERTIES
-    Liveness == <>[](idx = Len(Trace))
 INVARIANTS
     InvTypeOK
-    InvNoWrite
-    InvRevoked
-    InvPrivate
-    InvNoDowngrade
-    InvRo403
-    InvLock
-"""
-    # Simplify cfg to clean INVARIANT + deadlock check (if TraceStep fails to match Auth!Next, idx < Len(Trace) deadlocks!)
-    cfg = """SPECIFICATION TraceSpec
-INVARIANTS
-    InvTypeOK
+    InvUninit
+    InvNoReSetup
     InvNoWrite
     InvRevoked
     InvPrivate
@@ -320,7 +321,6 @@ TraceInit ==
     /\\ committed_history  = {{Trace[1].disk_committed}}
     /\\ Store!Init
 
-\* Valid macro-transaction transition between quiescent API boundary snapshots
 ValidMacroTransition ==
     \\/ \\/ /\\ disk_committed' = disk_committed
           /\\ unique_idx_enabled' = unique_idx_enabled
@@ -387,7 +387,6 @@ def run_tlc_on_trace(jar: pathlib.Path, trace_file: pathlib.Path, idx_num: int) 
     shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy base model .tla into isolated run directory so TLC resolves INSTANCE cleanly
     shutil.copy2(FORMAL_DIR / f"{model}.tla", run_dir / f"{model}.tla")
 
     if model == "RustDocAuth":
@@ -445,8 +444,8 @@ def main() -> int:
             "Live traces missing. Run `cargo test -p rustdoc-core --test trace_emission` first."
         )
     neg_files = sorted(FIXTURES_DIR.glob("neg_*.json"))
-    if len(neg_files) < 4:
-        raise RuntimeError("Expected at least 4 negative trace fixtures in formal/conformance/fixtures/")
+    if len(neg_files) < 5:
+        raise RuntimeError("Expected at least 5 negative trace fixtures in formal/conformance/fixtures/")
 
     print(f"Running TLC v1.7.4 Direction 1 Trace Conformance ({len(live_files)} live + {len(neg_files)} negative)...")
     all_files = live_files + neg_files

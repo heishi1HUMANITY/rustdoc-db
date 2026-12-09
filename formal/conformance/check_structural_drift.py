@@ -3,14 +3,12 @@
 Static Structural Drift Guard between Rust implementation and TLA+ formal models.
 
 Verifies:
-1. 1-to-1 bijection of all 16 ActionKind command names between
-   `crates/rustdoc-core/src/auth.rs` and `formal/RustDocAuth.tla`.
-2. Exact partition equality of ReadActions, WriteActions, and DdlActions.
-3. Exact lock-mode discipline (`NONE`, `LOCK_SH`, `LOCK_EX`) between
-   `ActionKind::lock_requirement()` and `RequiredLock(act)` in TLA+.
-4. Causal ordering of atomic commit steps in `crates/rustdoc-core/src/storage.rs`
-   (`validate_unique_constraints` -> `clean_orphan_tmp_files` -> `File::create(&tmp_data)`
-    -> `f.sync_all()` -> `fs::rename(&tmp_data`).
+1. 1-to-1 bijection of all 21 ActionKind command names across all 7 ActionClass
+   partitions (`PublicMeta`, `Bootstrap`, `StudioAuth`, `StudioAdmin`, `Read`,
+   `Write`, `Ddl`) between `crates/rustdoc-core/src/auth.rs` and `formal/RustDocAuth.tla`.
+2. Exact lock-mode discipline (`NONE`, `LOCK_SH`, `LOCK_EX`).
+3. Causal ordering of atomic commit steps in `crates/rustdoc-core/src/storage.rs`.
+4. Absence of any `.php` files inside `web/` (Pure-CGI zero-PHP invariant!).
 """
 
 import pathlib
@@ -21,6 +19,17 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 AUTH_RS = REPO_ROOT / "crates/rustdoc-core/src/auth.rs"
 STORAGE_RS = REPO_ROOT / "crates/rustdoc-core/src/storage.rs"
 AUTH_TLA = REPO_ROOT / "formal/RustDocAuth.tla"
+WEB_DIR = REPO_ROOT / "web"
+
+CLASS_TO_TLA_SET = {
+    "PublicMeta": "PublicMetaActions",
+    "Bootstrap": "BootstrapActions",
+    "StudioAuth": "StudioAuthActions",
+    "StudioAdmin": "StudioAdminActions",
+    "Read": "ReadActions",
+    "Write": "WriteActions",
+    "Ddl": "DdlActions",
+}
 
 
 def parse_tla_string_set(tla_src: str, name: str) -> set[str]:
@@ -55,7 +64,7 @@ def parse_rust_action_mappings(auth_rs: str):
     if not cls_block:
         raise RuntimeError("Could not parse ActionKind::action_class in auth.rs")
 
-    class_sets: dict[str, set[str]] = {"Read": set(), "Write": set(), "Ddl": set()}
+    class_sets: dict[str, set[str]] = {k: set() for k in CLASS_TO_TLA_SET}
     for pat_chunk, cls_name in re.findall(
         r"((?:ActionKind::\w+\s*\|\s*)*ActionKind::\w+)\s*=>\s*\{?\s*ActionClass::(\w+)",
         cls_block.group(1),
@@ -112,8 +121,16 @@ def check_storage_atomic_commit_order(storage_rs: str) -> None:
         last_pos = pos
 
 
-def verify_bijection(rust_all, rust_classes, rust_locks, tla_read, tla_write, tla_ddl) -> None:
-    tla_all = tla_read | tla_write | tla_ddl
+def check_zero_php_in_web() -> None:
+    php_files = list(WEB_DIR.rglob("*.php"))
+    if php_files:
+        raise AssertionError(f"web/ must be 100% zero-PHP static assets, found: {php_files}")
+    if not (WEB_DIR / "index.html").is_file():
+        raise AssertionError("web/index.html is missing!")
+
+
+def verify_bijection(rust_all, rust_classes, rust_locks, tla_sets: dict[str, set[str]]) -> None:
+    tla_all = set().union(*tla_sets.values())
     if rust_all != tla_all:
         only_rust = sorted(rust_all - tla_all)
         only_tla = sorted(tla_all - rust_all)
@@ -121,15 +138,15 @@ def verify_bijection(rust_all, rust_classes, rust_locks, tla_read, tla_write, tl
             f"Action set drift! only_in_rust={only_rust}, only_in_tla={only_tla}"
         )
 
-    if rust_classes["Read"] != tla_read:
-        raise AssertionError(f"ReadActions drift: rust={rust_classes['Read']} vs tla={tla_read}")
-    if rust_classes["Write"] != tla_write:
-        raise AssertionError(f"WriteActions drift: rust={rust_classes['Write']} vs tla={tla_write}")
-    if rust_classes["Ddl"] != tla_ddl:
-        raise AssertionError(f"DdlActions drift: rust={rust_classes['Ddl']} vs tla={tla_ddl}")
+    for cls_key, tla_name in CLASS_TO_TLA_SET.items():
+        if rust_classes[cls_key] != tla_sets[tla_name]:
+            raise AssertionError(
+                f"{tla_name} drift: rust={rust_classes[cls_key]} vs tla={tla_sets[tla_name]}"
+            )
 
+    sh_set = (tla_sets["PublicMetaActions"] | tla_sets["ReadActions"]) - {"ping"}
     for act in tla_all:
-        expected_lock = "NONE" if act == "ping" else ("LOCK_SH" if act in tla_read else "LOCK_EX")
+        expected_lock = "NONE" if act == "ping" else ("LOCK_SH" if act in sh_set else "LOCK_EX")
         actual_lock = rust_locks.get(act)
         if actual_lock != expected_lock:
             raise AssertionError(
@@ -143,26 +160,24 @@ def main() -> int:
     auth_tla = AUTH_TLA.read_text(encoding="utf-8")
 
     rust_all, rust_classes, rust_locks = parse_rust_action_mappings(auth_rs)
-    tla_read = parse_tla_string_set(auth_tla, "ReadActions")
-    tla_write = parse_tla_string_set(auth_tla, "WriteActions")
-    tla_ddl = parse_tla_string_set(auth_tla, "DdlActions")
+    tla_sets = {tla_name: parse_tla_string_set(auth_tla, tla_name) for tla_name in CLASS_TO_TLA_SET.values()}
 
-    verify_bijection(rust_all, rust_classes, rust_locks, tla_read, tla_write, tla_ddl)
+    verify_bijection(rust_all, rust_classes, rust_locks, tla_sets)
     check_storage_atomic_commit_order(storage_rs)
+    check_zero_php_in_web()
 
     # Self-test: ensure injected drift is caught immediately
     mutated_all = set(rust_all) | {"unmodeledBackdoorAction"}
     caught = False
     try:
-        verify_bijection(mutated_all, rust_classes, rust_locks, tla_read, tla_write, tla_ddl)
+        verify_bijection(mutated_all, rust_classes, rust_locks, tla_sets)
     except AssertionError:
         caught = True
     assert caught, "Drift detector self-test failed to catch injected action!"
 
     print(
-        f"[OK] Structural bijection verified: {len(rust_all)} actions "
-        f"(Read={len(tla_read)}, Write={len(tla_write)}, DDL={len(tla_ddl)}), "
-        "lock requirements, and atomic commit causal order match TLA+ specifications."
+        f"[OK] Structural bijection verified: {len(rust_all)} actions across 7 classes, "
+        "lock requirements, atomic commit order, and zero-PHP web/ directory verified."
     )
     return 0
 

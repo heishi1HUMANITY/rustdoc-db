@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod command;
+pub mod crypto;
 pub mod index;
 pub mod json;
 pub mod query;
@@ -15,6 +16,7 @@ pub enum DbError {
     BadRequest(String),
     Unauthorized(String),
     Forbidden(String),
+    AlreadyInitialized(String),
     DuplicateKey(String),
     Io(String),
 }
@@ -24,7 +26,7 @@ impl DbError {
         match self {
             DbError::BadRequest(_) | DbError::DuplicateKey(_) => 400,
             DbError::Unauthorized(_) => 401,
-            DbError::Forbidden(_) => 403,
+            DbError::Forbidden(_) | DbError::AlreadyInitialized(_) => 403,
             DbError::Io(_) => 500,
         }
     }
@@ -34,6 +36,7 @@ impl DbError {
             DbError::BadRequest(_) => "BAD_REQUEST",
             DbError::Unauthorized(_) => "UNAUTHORIZED",
             DbError::Forbidden(_) => "FORBIDDEN",
+            DbError::AlreadyInitialized(_) => "ALREADY_INITIALIZED",
             DbError::DuplicateKey(_) => "E11000_DUPLICATE_KEY",
             DbError::Io(_) => "IO_ERROR",
         }
@@ -44,6 +47,7 @@ impl DbError {
             DbError::BadRequest(s)
             | DbError::Unauthorized(s)
             | DbError::Forbidden(s)
+            | DbError::AlreadyInitialized(s)
             | DbError::DuplicateKey(s)
             | DbError::Io(s) => s,
         }

@@ -1,0 +1,1933 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RustDoc Console — Document Database</title>
+<style>
+:root[data-theme="light"] {
+    --bg-app: #f5f7fa;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f8f9fa;
+    --bg-hover: #f1f3f4;
+    --bg-selected: #e8f0fe;
+    --bg-code: #f8f9fb;
+    --border: #dadce0;
+    --border-subtle: #eceff1;
+    --text-primary: #202124;
+    --text-secondary: #5f6368;
+    --text-muted: #80868b;
+    --primary: #1a73e8;
+    --primary-hover: #1557b0;
+    --primary-text: #1967d2;
+    --accent-orange: #e37400;
+    --ok-bg: #e6f4ea;
+    --ok-text: #137333;
+    --ix-bg: #e8f0fe;
+    --ix-text: #1967d2;
+    --warn-bg: #fef7e0;
+    --warn-text: #b06000;
+    --danger: #d93025;
+    --danger-bg: #fce8e6;
+    --shadow-sm: 0 1px 2px rgba(60,64,67,0.08);
+    --shadow-modal: 0 12px 36px rgba(32,33,36,0.22);
+    --type-str: #137333;
+    --type-num: #1967d2;
+    --type-bool: #9334e6;
+    --type-null: #80868b;
+    --type-container: #b06000;
+}
+:root[data-theme="dark"] {
+    --bg-app: #0d1117;
+    --bg-surface: #161b22;
+    --bg-subtle: #1c2129;
+    --bg-hover: #21262d;
+    --bg-selected: rgba(56, 139, 253, 0.18);
+    --bg-code: #0d1117;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --text-primary: #e6edf3;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --primary: #388bfd;
+    --primary-hover: #58a6ff;
+    --primary-text: #58a6ff;
+    --accent-orange: #f0883e;
+    --ok-bg: rgba(46, 160, 67, 0.18);
+    --ok-text: #3fb950;
+    --ix-bg: rgba(56, 139, 253, 0.18);
+    --ix-text: #79c0ff;
+    --warn-bg: rgba(210, 153, 34, 0.18);
+    --warn-text: #e3b341;
+    --danger: #f85149;
+    --danger-bg: rgba(248, 81, 73, 0.16);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.3);
+    --shadow-modal: 0 14px 40px rgba(0,0,0,0.55);
+    --type-str: #3fb950;
+    --type-num: #79c0ff;
+    --type-bool: #d2a8ff;
+    --type-null: #8b949e;
+    --type-container: #e3b341;
+}
+
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+code, pre, textarea, .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Auth Screens */
+.auth-shell {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+.auth-card {
+    width: 100%;
+    max-width: 440px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 28px 26px;
+    box-shadow: var(--shadow-sm);
+}
+.auth-logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--primary-text);
+    margin-bottom: 12px;
+}
+.auth-card h1 { margin: 0 0 8px; font-size: 19px; font-weight: 600; }
+.auth-card p { margin: 0 0 18px; color: var(--text-secondary); font-size: 13px; }
+
+/* Inputs & Buttons */
+.form-group { margin-bottom: 14px; }
+.form-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+}
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
+    width: 100%;
+    padding: 8px 10px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.15s;
+}
+input:focus, select:focus, textarea:focus {
+    border-color: var(--primary);
+}
+button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    background: var(--primary);
+    color: #fff;
+    transition: background 0.15s, opacity 0.15s;
+}
+button:hover:not(:disabled) { background: var(--primary-hover); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-outline {
+    background: transparent;
+    color: var(--primary-text);
+    border-color: var(--border);
+}
+.btn-outline:hover:not(:disabled) { background: var(--bg-hover); }
+.btn-subtle {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    border-color: var(--border);
+}
+.btn-subtle:hover:not(:disabled) { background: var(--bg-hover); }
+.btn-danger {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: transparent;
+}
+.btn-danger:hover:not(:disabled) { opacity: 0.85; background: var(--danger-bg); }
+.btn-icon {
+    padding: 4px 7px;
+    font-size: 12px;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-secondary);
+}
+.btn-icon:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+.btn-sm { padding: 5px 10px; font-size: 12px; }
+
+/* Top Header & Nav Tabs */
+.app-header {
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+}
+.header-top {
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.brand-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.brand-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: var(--primary);
+    color: #fff;
+    font-weight: 800;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.brand-title { font-size: 15.5px; font-weight: 600; }
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.nav-tabs {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+}
+.nav-tab {
+    background: transparent;
+    color: var(--text-secondary);
+    border: none;
+    border-bottom: 2.5px solid transparent;
+    border-radius: 0;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.nav-tab:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+.nav-tab.active {
+    color: var(--primary-text);
+    border-bottom-color: var(--primary);
+    background: transparent;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+.badge-ok { background: var(--ok-bg); color: var(--ok-text); }
+.badge-ix { background: var(--ix-bg); color: var(--ix-text); }
+.badge-warn { background: var(--warn-bg); color: var(--warn-text); }
+
+/* Firestore 3-Column Miller Explorer */
+.explorer-wrapper {
+    padding: 16px 20px;
+    height: calc(100vh - 95px);
+    min-height: 520px;
+}
+.explorer-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+}
+.breadcrumb-bar {
+    height: 40px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+}
+.crumb-path {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.crumb-link {
+    color: var(--primary-text);
+    cursor: pointer;
+    font-weight: 500;
+}
+.crumb-link:hover { text-decoration: underline; }
+
+.miller-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 235px 295px minmax(340px, 1fr);
+    min-height: 0;
+}
+@media (max-width: 960px) {
+    .explorer-wrapper { height: auto; }
+    .miller-grid {
+        grid-template-columns: 1fr;
+        grid-auto-rows: minmax(220px, auto);
+    }
+}
+.pane {
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    min-height: 0;
+    min-width: 0;
+}
+.pane:last-child { border-right: none; }
+.pane-header {
+    height: 38px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+.pane-action-row {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+}
+.add-link-btn {
+    width: 100%;
+    justify-content: flex-start;
+    background: transparent;
+    color: var(--primary-text);
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+.add-link-btn:hover:not(:disabled) {
+    background: var(--bg-selected);
+}
+.pane-scroll {
+    flex: 1;
+    overflow-y: auto;
+}
+
+/* Pane List Items */
+.list-item {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition: background 0.1s;
+}
+.list-item:hover { background: var(--bg-hover); }
+.list-item.selected {
+    background: var(--bg-selected);
+    color: var(--primary-text);
+    font-weight: 600;
+}
+.item-main {
+    min-width: 0;
+    flex: 1;
+}
+.item-title {
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.item-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+}
+.count-chip {
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 7px;
+    flex-shrink: 0;
+}
+
+/* Filter Popover Bar inside Pane 2 */
+.filter-strip {
+    padding: 7px 10px;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12px;
+}
+.filter-controls {
+    display: grid;
+    grid-template-columns: 1fr 74px 1fr;
+    gap: 5px;
+    margin-top: 6px;
+}
+.filter-controls input, .filter-controls select {
+    padding: 5px 7px;
+    font-size: 12px;
+}
+
+/* Pane 3: Firestore Hierarchical Field Tree */
+.field-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 13px;
+}
+.field-row:hover { background: var(--bg-hover); }
+.field-left {
+    min-width: 0;
+    flex: 1;
+    word-break: break-all;
+}
+.field-key {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.field-sep { color: var(--text-muted); margin: 0 5px; }
+.val-string { color: var(--type-str); }
+.val-number { color: var(--type-num); }
+.val-boolean { color: var(--type-bool); font-weight: 600; }
+.val-null { color: var(--type-null); font-style: italic; }
+.val-container { color: var(--type-container); font-size: 12px; }
+
+.field-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.type-tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-family: ui-monospace, monospace;
+}
+.row-actions {
+    display: inline-flex;
+    gap: 2px;
+    opacity: 0.25;
+    transition: opacity 0.12s;
+}
+.field-row:hover .row-actions { opacity: 1; }
+
+.empty-pane {
+    padding: 32px 18px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12.5px;
+}
+
+/* Standard Page Container for Tabs 2, 3, 4 */
+.page-wrap {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 20px;
+}
+.section-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+    box-shadow: var(--shadow-sm);
+}
+.section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.section-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+th {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    background: var(--bg-subtle);
+}
+pre.code-box {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    font-size: 12.5px;
+    overflow-x: auto;
+    max-height: 440px;
+    margin: 10px 0 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* Modal Dialog */
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.48);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 100;
+}
+.modal-backdrop.open { display: flex; }
+.modal-box {
+    width: 100%;
+    max-width: 560px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+    box-shadow: var(--shadow-modal);
+}
+.modal-title { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+.modal-footer {
+    margin-top: 16px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.field-builder-row {
+    display: grid;
+    grid-template-columns: 1fr 105px 1.2fr 30px;
+    gap: 6px;
+    margin-bottom: 7px;
+    align-items: center;
+}
+
+/* Toast Notification */
+.toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #202124;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.28);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s;
+    z-index: 200;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.err-text { color: var(--danger); font-size: 12.5px; margin-top: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<!-- 1. Boot / Loading View -->
+<div id="viewLoading" class="auth-shell">
+    <div class="auth-card">
+        <div class="auth-logo">RustDocDB</div>
+        <h1>データベースに接続中...</h1>
+        <p>Pure-CGI エンジン (<code>api/rustdb.cgi</code>) の状態を確認しています。</p>
+        <div id="bootErr" class="err-text"></div>
+    </div>
+</div>
+
+<!-- 2. Initial Setup View -->
+<div id="viewSetup" class="auth-shell" style="display:none;">
+    <div class="auth-card">
+        <div class="auth-logo">RustDocDB</div>
+        <h1>初期セットアップ</h1>
+        <p>コンソール保護用の管理者パスワードを設定してください。<code>api/rustdb.cgi</code> が PBKDF2-HMAC-SHA256 で暗号化し、API キーを自動発行します。</p>
+        <div class="form-group">
+            <label class="form-label">管理者パスワード（8文字以上）</label>
+            <input type="password" id="setupPw" placeholder="パスワードを入力" autocomplete="new-password" onkeydown="if(event.key==='Enter')runSetup()">
+        </div>
+        <button id="setupBtn" style="width:100%" onclick="runSetup()">初期化してコンソールを開く</button>
+        <div id="setupErr" class="err-text"></div>
+    </div>
+</div>
+
+<!-- 3. Login View -->
+<div id="viewLogin" class="auth-shell" style="display:none;">
+    <div class="auth-card">
+        <div class="auth-logo">RustDocDB</div>
+        <h1>コンソールにログイン</h1>
+        <p>ドキュメントの閲覧・編集・インデックス管理を行うには管理者パスワードを入力してください。</p>
+        <div class="form-group">
+            <label class="form-label">管理者パスワード</label>
+            <input type="password" id="loginPw" placeholder="パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter')runLogin()">
+        </div>
+        <button id="loginBtn" style="width:100%" onclick="runLogin()">ログイン</button>
+        <div id="loginErr" class="err-text"></div>
+    </div>
+</div>
+
+<!-- 4. Main Firestore-Like Studio Console -->
+<div id="viewStudio" style="display:none;">
+    <header class="app-header">
+        <div class="header-top">
+            <div class="brand-group">
+                <div class="brand-icon">R</div>
+                <span class="brand-title">RustDoc Database</span>
+                <span class="badge badge-ok" id="engineBadge">稼働中</span>
+            </div>
+            <div class="header-actions">
+                <button class="btn-subtle btn-sm" onclick="seedSampleData()" title="テスト用の players / items コレクションを投入">サンプルデータ投入</button>
+                <button class="btn-subtle btn-sm" id="themeToggleBtn" onclick="toggleTheme()">ダーク切替</button>
+                <button class="btn-subtle btn-sm" onclick="runLogout()">ログアウト</button>
+            </div>
+        </div>
+        <nav class="nav-tabs">
+            <button class="nav-tab active" id="navData" onclick="switchMainTab('data')">データ (Explorer)</button>
+            <button class="nav-tab" id="navIndexes" onclick="switchMainTab('indexes')">インデックス</button>
+            <button class="nav-tab" id="navQuery" onclick="switchMainTab('query')">MQL クエリ・集計</button>
+            <button class="nav-tab" id="navSecurity" onclick="switchMainTab('security')">APIキー・公開設定</button>
+        </nav>
+    </header>
+
+    <!-- TAB 1: Firestore 3-Pane Miller Explorer -->
+    <div id="paneTabData" class="explorer-wrapper">
+        <div class="explorer-card">
+            <div class="breadcrumb-bar">
+                <div class="crumb-path" id="breadcrumbPath">
+                    <span class="crumb-link" onclick="clearSelectionToRoot()">root</span>
+                </div>
+                <div id="explorerMetrics" style="display:flex; align-items:center; gap:8px; font-size:11.5px;"></div>
+            </div>
+
+            <div class="miller-grid">
+                <!-- Column 1: Collections -->
+                <section class="pane">
+                    <div class="pane-header">
+                        <span>コレクション</span>
+                        <button class="btn-icon" onclick="refreshCollections()" title="再読み込み">↻</button>
+                    </div>
+                    <div class="pane-action-row">
+                        <button class="add-link-btn" onclick="openStartCollectionModal()">＋ コレクションを開始</button>
+                    </div>
+                    <div class="pane-scroll" id="colPaneList">
+                        <div class="empty-pane">読み込み中...</div>
+                    </div>
+                </section>
+
+                <!-- Column 2: Documents -->
+                <section class="pane">
+                    <div class="pane-header">
+                        <span id="docPaneHeaderTitle">ドキュメント</span>
+                        <div style="display:flex; gap:4px;">
+                            <button class="btn-icon" id="toggleFilterBtn" onclick="toggleFilterBar()" title="条件フィルタ・ソート" style="display:none;">フィルタ</button>
+                            <button class="btn-icon" id="dropColBtn" onclick="confirmDropSelectedCollection()" title="コレクション削除" style="display:none; color:var(--danger);">削除</button>
+                        </div>
+                    </div>
+                    <div class="pane-action-row" id="addDocActionRow" style="display:none;">
+                        <button class="add-link-btn" onclick="openAddDocumentModal()">＋ ドキュメントを追加</button>
+                    </div>
+
+                    <!-- Inline Firestore-style Filter & Sort Drawer -->
+                    <div class="filter-strip" id="filterDrawer" style="display:none;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <strong style="font-size:11.5px; color:var(--text-secondary);">フィールド絞り込み & ソート</strong>
+                            <span class="crumb-link" style="font-size:11px;" onclick="resetInlineFilter()">クリア</span>
+                        </div>
+                        <div class="filter-controls">
+                            <input type="text" id="fltField" placeholder="例: stats.level">
+                            <select id="fltOp">
+                                <option value="$eq">==</option>
+                                <option value="$ne">!=</option>
+                                <option value="$gt">&gt;</option>
+                                <option value="$gte">&gt;=</option>
+                                <option value="$lt">&lt;</option>
+                                <option value="$lte">&lt;=</option>
+                                <option value="$regex">含む</option>
+                            </select>
+                            <input type="text" id="fltVal" placeholder="値 (例: 30, mage)">
+                        </div>
+                        <div style="display:flex; gap:5px; margin-top:5px;">
+                            <input type="text" id="srtField" placeholder="ソート項目 (例: stats.level)" style="padding:5px 7px; font-size:12px;">
+                            <select id="srtDir" style="width:92px; padding:5px 6px; font-size:12px;">
+                                <option value="-1">降順 ↓</option>
+                                <option value="1">昇順 ↑</option>
+                            </select>
+                            <button class="btn-sm" onclick="loadDocumentsForSelectedCollection()">適用</button>
+                        </div>
+                    </div>
+
+                    <div class="pane-scroll" id="docPaneList">
+                        <div class="empty-pane">左の列からコレクションを選択してください</div>
+                    </div>
+                </section>
+
+                <!-- Column 3: Document Fields Tree -->
+                <section class="pane">
+                    <div class="pane-header">
+                        <span id="fieldPaneTitle" class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">フィールド</span>
+                        <div id="fieldPaneActions" style="display:none; gap:4px; flex-shrink:0;">
+                            <button class="btn-icon" onclick="openRawJsonDocEditor()" title="ドキュメント全体をJSON編集">{ } JSON編集</button>
+                            <button class="btn-icon" style="color:var(--danger);" onclick="deleteSelectedDocument()" title="このドキュメントを削除">削除</button>
+                        </div>
+                    </div>
+                    <div class="pane-action-row" id="addFieldActionRow" style="display:none;">
+                        <button class="add-link-btn" onclick="openFieldEditorModal('', null, true)">＋ フィールドを追加</button>
+                    </div>
+                    <div class="pane-scroll" id="fieldPaneTree">
+                        <div class="empty-pane">中央の列からドキュメントを選択すると、階層フィールドを閲覧・インライン編集できます</div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 2: Indexes View -->
+    <div id="paneTabIndexes" class="page-wrap" style="display:none;">
+        <div class="section-card">
+            <div class="section-head">
+                <div>
+                    <h2>複合・単一フィールド インデックス管理</h2>
+                    <div style="font-size:12.5px; color:var(--text-secondary); margin-top:2px;">インデックスを作成したフィールドの等価・<code>$in</code> 検索は自動的に高速な <code>IXSCAN</code> で実行されます。</div>
+                </div>
+                <button onclick="openCreateIndexModal()">＋ インデックスを作成</button>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>コレクション</th>
+                        <th>フィールドパス</th>
+                        <th>インデックス名</th>
+                        <th>制約タイプ</th>
+                        <th style="text-align:right;">操作</th>
+                    </tr>
+                </thead>
+                <tbody id="indexesTableBody">
+                    <tr><td colspan="5" class="empty-pane">読み込み中...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- TAB 3: Advanced MQL & Aggregation Console -->
+    <div id="paneTabQuery" class="page-wrap" style="display:none;">
+        <div class="section-card">
+            <div class="section-head">
+                <h2>MQL クエリ & 集計パイプライン コンソール</h2>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                <button class="btn-subtle btn-sm" onclick="loadMqlPreset('find_mql')">find ($gte + 配列)</button>
+                <button class="btn-subtle btn-sm" onclick="loadMqlPreset('find_ix')">findOne (IXSCAN)</button>
+                <button class="btn-subtle btn-sm" onclick="loadMqlPreset('insert_one')">insertOne</button>
+                <button class="btn-subtle btn-sm" onclick="loadMqlPreset('update_ops')">updateOne ($inc / $addToSet)</button>
+                <button class="btn-subtle btn-sm" onclick="loadMqlPreset('agg_group')">aggregate ($group ギルド集計)</button>
+                <button class="btn-subtle btn-sm" onclick="loadMqlPreset('agg_unwind')">aggregate ($unwind タグ集計)</button>
+            </div>
+            <textarea id="mqlEditor" class="mono" style="min-height:180px; background:var(--bg-code);"></textarea>
+            <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <button onclick="runMqlConsole()">クエリを実行</button>
+                <div id="mqlMetrics" style="display:flex; gap:10px; align-items:center; font-size:12px; color:var(--text-secondary);"></div>
+            </div>
+            <pre class="code-box" id="mqlOutput">実行結果がここに表示されます</pre>
+        </div>
+    </div>
+
+    <!-- TAB 4: API Keys, CORS & Connection Snippets -->
+    <div id="paneTabSecurity" class="page-wrap" style="display:none;">
+        <div class="section-card">
+            <div class="section-head">
+                <h2>API キー & アクセス制御</h2>
+            </div>
+            <div class="form-group">
+                <label class="form-label">エンドポイント URL</label>
+                <div style="display:flex; gap:8px;">
+                    <input type="text" id="endpointUrlBox" class="mono" readonly>
+                    <button class="btn-subtle btn-sm" onclick="copyBox('endpointUrlBox')">コピー</button>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Admin API Key（全操作：読み取り・書き込み・インデックス作成）※バックエンド・AIエージェント用</label>
+                <div style="display:flex; gap:8px;">
+                    <input type="text" id="adminKeyBox" class="mono" readonly>
+                    <button class="btn-subtle btn-sm" onclick="copyBox('adminKeyBox')">コピー</button>
+                    <button class="btn-danger btn-sm" onclick="updateSecurity({rotate_admin:true})">再発行</button>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Read-Only API Key（読み取り・集計のみ：find / count / aggregate）※ブラウザ公開アプリ用</label>
+                <div style="display:flex; gap:8px;">
+                    <input type="text" id="roKeyBox" class="mono" readonly>
+                    <button class="btn-subtle btn-sm" onclick="copyBox('roKeyBox')">コピー</button>
+                    <button class="btn-danger btn-sm" onclick="updateSecurity({rotate_readonly:true})">再発行</button>
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">CORS 許可オリジン (<code>Access-Control-Allow-Origin</code>)</label>
+                <div style="display:flex; gap:8px;">
+                    <input type="text" id="corsBox" class="mono" value="*">
+                    <button class="btn-sm" onclick="updateSecurity({cors_origin: document.getElementById('corsBox').value})">保存</button>
+                </div>
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer; margin-top:8px;">
+                <input type="checkbox" id="publicReadToggle" onchange="updateSecurity({allow_public_read: this.checked})">
+                APIキーなしでの匿名読み取り（find / aggregate）を許可する
+            </label>
+        </div>
+
+        <div class="section-card">
+            <div class="section-head">
+                <h2>接続コードスニペット（AIスキル / JavaScript / cURL）</h2>
+            </div>
+            <pre class="code-box" id="snippetBox"></pre>
+        </div>
+    </div>
+</div>
+
+<!-- Reusable Modal Dialog -->
+<div class="modal-backdrop" id="modalBackdrop" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box" id="modalContent"></div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toastEl"></div>
+
+<script>
+const CGI_URL = 'api/rustdb.cgi';
+const PUBLIC_ENDPOINT = new URL(CGI_URL, window.location.href).href;
+const SESS_STORAGE_KEY = 'rustdoc_studio_state_v2';
+const THEME_STORAGE_KEY = 'rustdoc_ui_theme';
+
+let studioState = {
+    sessionToken: '',
+    adminKey: '',
+    readonlyKey: '',
+    allowPublicRead: false,
+    corsOrigin: '*'
+};
+
+let collectionsMeta = [];
+let selectedCol = '';
+let currentDocs = [];
+let selectedDoc = null;
+
+// Theme Setup
+function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    const btn = document.getElementById('themeToggleBtn');
+    if (btn) btn.textContent = (theme === 'dark') ? 'ライト切替' : 'ダーク切替';
+}
+function toggleTheme() {
+    const cur = document.documentElement.getAttribute('data-theme') || 'light';
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+}
+applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || 'light');
+
+function showToast(msg) {
+    const el = document.getElementById('toastEl');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function esc(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function showView(viewId) {
+    for (const id of ['viewLoading', 'viewSetup', 'viewLogin', 'viewStudio']) {
+        document.getElementById(id).style.display = (id === viewId)
+            ? (id === 'viewStudio' ? 'block' : 'flex')
+            : 'none';
+    }
+}
+
+function saveSessionState() {
+    sessionStorage.setItem(SESS_STORAGE_KEY, JSON.stringify(studioState));
+}
+function loadSessionState() {
+    try {
+        const raw = sessionStorage.getItem(SESS_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.sessionToken) {
+                studioState = { ...studioState, ...parsed };
+            }
+        }
+    } catch (_) {}
+}
+
+async function callCgi(payload, useSession = true) {
+    const headers = { 'Content-Type': 'application/json' };
+    const bodyObj = { ...payload };
+    if (useSession && studioState.sessionToken) {
+        headers['X-Studio-Session'] = studioState.sessionToken;
+        if (!bodyObj.api_key && !bodyObj.session_token) {
+            bodyObj.session_token = studioState.sessionToken;
+        }
+    }
+    const bodyStr = JSON.stringify(bodyObj);
+    const t0 = performance.now();
+    let res = await fetch(CGI_URL, {
+        method: 'POST',
+        headers,
+        body: bodyStr,
+        cache: 'no-store'
+    });
+    let text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (_) {}
+    if (!data && bodyStr.length <= 3500) {
+        const qs = '?json=' + encodeURIComponent(bodyStr);
+        const resGet = await fetch(CGI_URL + qs, { method: 'GET', headers, cache: 'no-store' });
+        const textGet = await resGet.text();
+        try {
+            const parsedGet = JSON.parse(textGet);
+            if (parsedGet) { res = resGet; text = textGet; data = parsedGet; }
+        } catch (_) {}
+    }
+    const httpMs = performance.now() - t0;
+    if (!data) {
+        throw new Error(`CGI応答がJSONではありません (HTTP ${res.status})。\napi/ と api/rustdb.cgi が 755、db_data/ が書き込み可能か確認してください。\n応答先頭: ${text.slice(0, 140)}`);
+    }
+    return { httpMs, status: res.status, data };
+}
+
+// Boot & Auth Lifecycle
+async function bootStudio() {
+    loadSessionState();
+    try {
+        const { data } = await callCgi({ action: 'studioStatus' }, false);
+        if (!data.ok) throw new Error(data.error || 'studioStatus failed');
+        if (!data.result.initialized) {
+            sessionStorage.removeItem(SESS_STORAGE_KEY);
+            showView('viewSetup');
+            return;
+        }
+        if (studioState.sessionToken) {
+            const pingRes = await callCgi({ action: 'ping' }, true);
+            if (pingRes.data.ok && pingRes.data.result.role === 'admin') {
+                enterStudio(pingRes.data.result.engine, pingRes.httpMs);
+                return;
+            }
+        }
+        showView('viewLogin');
+    } catch (e) {
+        document.getElementById('bootErr').textContent = e.message;
+    }
+}
+
+function applyAuthResult(resObj) {
+    studioState.sessionToken = resObj.session_token || studioState.sessionToken;
+    studioState.adminKey = resObj.admin_key || studioState.adminKey;
+    studioState.readonlyKey = resObj.readonly_key || studioState.readonlyKey;
+    studioState.allowPublicRead = Boolean(resObj.allow_public_read);
+    studioState.corsOrigin = resObj.cors_origin || '*';
+    saveSessionState();
+    syncSecurityInputs();
+}
+
+function syncSecurityInputs() {
+    document.getElementById('endpointUrlBox').value = PUBLIC_ENDPOINT;
+    document.getElementById('adminKeyBox').value = studioState.adminKey;
+    document.getElementById('roKeyBox').value = studioState.readonlyKey;
+    document.getElementById('corsBox').value = studioState.corsOrigin;
+    document.getElementById('publicReadToggle').checked = studioState.allowPublicRead;
+}
+
+async function runSetup() {
+    const pw = document.getElementById('setupPw').value;
+    const errEl = document.getElementById('setupErr');
+    const btn = document.getElementById('setupBtn');
+    errEl.textContent = '';
+    btn.disabled = true;
+    try {
+        const { httpMs, data } = await callCgi({ action: 'studioSetup', password: pw }, false);
+        if (!data.ok) { errEl.textContent = data.error || '初期化エラー'; return; }
+        applyAuthResult(data.result);
+        enterStudio('RustDocDB/0.2', httpMs);
+    } catch (e) {
+        errEl.textContent = e.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function runLogin() {
+    const pw = document.getElementById('loginPw').value;
+    const errEl = document.getElementById('loginErr');
+    const btn = document.getElementById('loginBtn');
+    errEl.textContent = '';
+    btn.disabled = true;
+    try {
+        const { httpMs, data } = await callCgi({ action: 'studioLogin', password: pw }, false);
+        if (!data.ok) { errEl.textContent = data.error || 'ログインエラー'; return; }
+        applyAuthResult(data.result);
+        document.getElementById('loginPw').value = '';
+        enterStudio('RustDocDB/0.2', httpMs);
+    } catch (e) {
+        errEl.textContent = e.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function runLogout() {
+    try { await callCgi({ action: 'studioLogout' }, true); } catch (_) {}
+    sessionStorage.removeItem(SESS_STORAGE_KEY);
+    studioState.sessionToken = '';
+    showView('viewLogin');
+}
+
+function enterStudio(engineName, httpMs) {
+    syncSecurityInputs();
+    document.getElementById('engineBadge').textContent = `${engineName} (${httpMs.toFixed(1)}ms)`;
+    showView('viewStudio');
+    loadMqlPreset('find_mql');
+    refreshCollections();
+}
+
+function switchMainTab(tab) {
+    const map = { data: 'Data', indexes: 'Indexes', query: 'Query', security: 'Security' };
+    for (const [k, suffix] of Object.entries(map)) {
+        document.getElementById('paneTab' + suffix).style.display = (k === tab) ? 'block' : 'none';
+        document.getElementById('nav' + suffix).classList.toggle('active', k === tab);
+    }
+    if (tab === 'indexes') renderIndexesTable();
+    if (tab === 'security') renderSnippets();
+}
+
+// ============================================================================
+// Firestore 3-Pane Miller Explorer Logic
+// ============================================================================
+
+function renderBreadcrumbs() {
+    const box = document.getElementById('breadcrumbPath');
+    let html = `<span class="crumb-link" onclick="clearSelectionToRoot()">root</span>`;
+    if (selectedCol) {
+        html += ` <span>/</span> <span class="crumb-link" onclick="selectCollection('${esc(selectedCol)}')">${esc(selectedCol)}</span>`;
+    }
+    if (selectedDoc) {
+        html += ` <span>/</span> <span class="mono" style="color:var(--text-primary); font-weight:600;">${esc(String(selectedDoc._id))}</span>`;
+    }
+    box.innerHTML = html;
+}
+
+function clearSelectionToRoot() {
+    selectedCol = '';
+    selectedDoc = null;
+    currentDocs = [];
+    renderCollectionPane();
+    renderDocumentPane();
+    renderFieldPane();
+    renderBreadcrumbs();
+}
+
+async function refreshCollections(keepSelection = true) {
+    try {
+        const { data } = await callCgi({ action: 'listCollections' });
+        if (!data.ok) {
+            if (data.code === 'UNAUTHORIZED') { runLogout(); return; }
+            showToast(data.error || '取得エラー');
+            return;
+        }
+        collectionsMeta = data.result.collections || [];
+        if (!keepSelection || (selectedCol && !collectionsMeta.some(c => c.name === selectedCol))) {
+            selectedCol = collectionsMeta.length ? collectionsMeta[0].name : '';
+            selectedDoc = null;
+        } else if (!selectedCol && collectionsMeta.length > 0) {
+            selectedCol = collectionsMeta[0].name;
+        }
+        renderCollectionPane();
+        renderIndexesTable();
+        if (selectedCol) {
+            await loadDocumentsForSelectedCollection(true);
+        } else {
+            renderDocumentPane();
+            renderFieldPane();
+            renderBreadcrumbs();
+        }
+    } catch (e) {
+        document.getElementById('colPaneList').innerHTML = `<div class="empty-pane err-text">${esc(e.message)}</div>`;
+    }
+}
+
+function renderCollectionPane() {
+    const box = document.getElementById('colPaneList');
+    if (collectionsMeta.length === 0) {
+        box.innerHTML = `
+            <div class="empty-pane">
+                <div style="margin-bottom:10px;">コレクションがありません</div>
+                <button class="btn-sm" onclick="seedSampleData()">サンプルデータを投入</button>
+            </div>`;
+        return;
+    }
+    box.innerHTML = collectionsMeta.map(c => {
+        const active = (c.name === selectedCol) ? 'selected' : '';
+        return `
+            <div class="list-item ${active}" onclick="selectCollection('${esc(c.name)}')">
+                <div class="item-main">
+                    <div class="item-title">📁 ${esc(c.name)}</div>
+                </div>
+                <span class="count-chip">${c.count}</span>
+            </div>`;
+    }).join('');
+}
+
+async function selectCollection(colName) {
+    if (selectedCol !== colName) {
+        resetInlineFilter(false);
+        selectedDoc = null;
+    }
+    selectedCol = colName;
+    renderCollectionPane();
+    await loadDocumentsForSelectedCollection(false);
+}
+
+function toggleFilterBar() {
+    const el = document.getElementById('filterDrawer');
+    el.style.display = (el.style.display === 'none') ? 'block' : 'none';
+}
+
+function resetInlineFilter(reload = true) {
+    document.getElementById('fltField').value = '';
+    document.getElementById('fltVal').value = '';
+    document.getElementById('srtField').value = '';
+    if (reload && selectedCol) loadDocumentsForSelectedCollection(true);
+}
+
+function parseSmartScalar(raw) {
+    const t = raw.trim();
+    if (t === 'null') return null;
+    if (t === 'true') return true;
+    if (t === 'false') return false;
+    if (t !== '' && !Number.isNaN(Number(t)) && /^-?\d+(\.\d+)?$/.test(t)) {
+        return Number(t);
+    }
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith('[') && t.endsWith(']'))) {
+        try { return JSON.parse(t); } catch (_) {}
+    }
+    return t;
+}
+
+async function loadDocumentsForSelectedCollection(preserveDocId = true) {
+    const docBox = document.getElementById('docPaneList');
+    const addRow = document.getElementById('addDocActionRow');
+    const fltBtn = document.getElementById('toggleFilterBtn');
+    const dropBtn = document.getElementById('dropColBtn');
+    const headerTitle = document.getElementById('docPaneHeaderTitle');
+
+    if (!selectedCol) {
+        addRow.style.display = 'none';
+        fltBtn.style.display = 'none';
+        dropBtn.style.display = 'none';
+        headerTitle.textContent = 'ドキュメント';
+        docBox.innerHTML = `<div class="empty-pane">左の列からコレクションを選択してください</div>`;
+        return;
+    }
+
+    addRow.style.display = 'block';
+    fltBtn.style.display = 'inline-flex';
+    dropBtn.style.display = 'inline-flex';
+    headerTitle.textContent = `${selectedCol} のドキュメント`;
+
+    const filter = {};
+    const ff = document.getElementById('fltField').value.trim();
+    const fo = document.getElementById('fltOp').value;
+    const fv = document.getElementById('fltVal').value;
+    if (ff !== '' && fv.trim() !== '') {
+        const parsedVal = (fo === '$regex') ? fv.trim() : parseSmartScalar(fv);
+        filter[ff] = (fo === '$eq') ? parsedVal : { [fo]: parsedVal };
+    }
+
+    const reqPayload = { action: 'find', collection: selectedCol, filter, limit: 200 };
+    const sf = document.getElementById('srtField').value.trim();
+    if (sf !== '') {
+        reqPayload.sort = { [sf]: Number(document.getElementById('srtDir').value) };
+    }
+
+    const prevId = preserveDocId && selectedDoc ? selectedDoc._id : null;
+    try {
+        const { httpMs, data } = await callCgi(reqPayload);
+        if (!data.ok) {
+            docBox.innerHTML = `<div class="empty-pane err-text">${esc(data.error)}</div>`;
+            return;
+        }
+        currentDocs = data.result.documents || [];
+        const plan = String(data.plan || '');
+        const planCls = plan.startsWith('IXSCAN') ? 'badge-ix' : 'badge-ok';
+        document.getElementById('explorerMetrics').innerHTML =
+            `<span class="badge ${planCls}">${esc(plan)}</span>` +
+            `<span>走査 ${data.docs_examined} 件</span>` +
+            `<span>Rust ${data.compute_ms} ms / 往復 ${httpMs.toFixed(1)} ms</span>`;
+
+        if (prevId !== null) {
+            selectedDoc = currentDocs.find(d => d._id === prevId) || currentDocs[0] || null;
+        } else {
+            selectedDoc = currentDocs[0] || null;
+        }
+
+        renderDocumentPane();
+        renderFieldPane();
+        renderBreadcrumbs();
+    } catch (e) {
+        docBox.innerHTML = `<div class="empty-pane err-text">${esc(e.message)}</div>`;
+    }
+}
+
+function summarizeDocPreview(doc) {
+    const parts = [];
+    for (const [k, v] of Object.entries(doc)) {
+        if (k === '_id') continue;
+        if (v === null) parts.push(`${k}: null`);
+        else if (typeof v !== 'object') parts.push(`${k}: ${v}`);
+        else if (Array.isArray(v)) parts.push(`${k}: [${v.length}]`);
+        else parts.push(`${k}: {...}`);
+        if (parts.length >= 2) break;
+    }
+    return parts.join(' · ') || '(フィールドなし)';
+}
+
+function renderDocumentPane() {
+    const box = document.getElementById('docPaneList');
+    if (!selectedCol) {
+        box.innerHTML = `<div class="empty-pane">コレクション未選択</div>`;
+        return;
+    }
+    if (currentDocs.length === 0) {
+        box.innerHTML = `<div class="empty-pane">該当するドキュメントがありません</div>`;
+        return;
+    }
+    box.innerHTML = currentDocs.map((doc, idx) => {
+        const isSel = selectedDoc && (doc._id === selectedDoc._id);
+        return `
+            <div class="list-item ${isSel ? 'selected' : ''}" onclick="selectDocumentByIndex(${idx})">
+                <div class="item-main">
+                    <div class="item-title mono">${esc(String(doc._id))}</div>
+                    <div class="item-sub">${esc(summarizeDocPreview(doc))}</div>
+                </div>
+                <span style="color:var(--text-muted); font-size:12px;">›</span>
+            </div>`;
+    }).join('');
+}
+
+function selectDocumentByIndex(idx) {
+    selectedDoc = currentDocs[idx] || null;
+    renderDocumentPane();
+    renderFieldPane();
+    renderBreadcrumbs();
+}
+
+// ============================================================================
+// Pane 3: Firestore Hierarchical Field Tree & Atomic Field Editing
+// ============================================================================
+
+function detectFirestoreType(val) {
+    if (val === null || val === undefined) return 'null';
+    if (Array.isArray(val)) return 'array';
+    if (typeof val === 'boolean') return 'boolean';
+    if (typeof val === 'number') return 'number';
+    if (typeof val === 'string') return 'string';
+    return 'map';
+}
+
+function formatScalarHtml(val, type) {
+    if (type === 'null') return `<span class="val-null">null</span>`;
+    if (type === 'boolean') return `<span class="val-boolean">${val ? 'true' : 'false'}</span>`;
+    if (type === 'number') return `<span class="val-number mono">${val}</span>`;
+    if (type === 'string') return `<span class="val-string">"${esc(val)}"</span>`;
+    return '';
+}
+
+function renderFieldNodesHtml(objOrArr, parentPath, depth, isParentArray) {
+    const entries = isParentArray
+        ? objOrArr.map((v, i) => [String(i), v])
+        : Object.entries(objOrArr);
+
+    let html = '';
+    for (const [key, val] of entries) {
+        const type = detectFirestoreType(val);
+        const dotPath = parentPath ? `${parentPath}.${key}` : key;
+        const padLeft = 14 + depth * 18;
+        const isRootId = (!parentPath && key === '_id');
+        const keyLabel = isParentArray ? `[${key}]` : esc(key);
+
+        if (type === 'map' || type === 'array') {
+            const summary = (type === 'array')
+                ? `[ ${val.length} items ]`
+                : `{ ${Object.keys(val).length} fields }`;
+            const addChildBtn = (!isParentArray && type === 'map')
+                ? `<button class="btn-icon" title="サブフィールド追加" onclick="openFieldEditorModal('${esc(dotPath)}', null, true)">＋</button>`
+                : '';
+            const editBtn = `<button class="btn-icon" title="編集" onclick='openFieldEditorModal(${JSON.stringify(dotPath)}, ${JSON.stringify(val)}, false, ${isParentArray})'>✎</button>`;
+            const delBtn = (!isRootId && !isParentArray)
+                ? `<button class="btn-icon" style="color:var(--danger);" title="削除" onclick='unsetDocField(${JSON.stringify(dotPath)})'>🗑</button>`
+                : (isParentArray ? `<button class="btn-icon" style="color:var(--danger);" title="要素削除" onclick='removeArrayElement(${JSON.stringify(parentPath)}, ${Number(key)})'>🗑</button>` : '');
+
+            html += `
+                <div class="field-row" style="padding-left:${padLeft}px;">
+                    <div class="field-left">
+                        <span class="field-key">${keyLabel}</span>
+                        <span class="field-sep">:</span>
+                        <span class="val-container mono">${summary}</span>
+                    </div>
+                    <div class="field-right">
+                        <span class="type-tag">${type}</span>
+                        <span class="row-actions">${addChildBtn}${editBtn}${delBtn}</span>
+                    </div>
+                </div>`;
+            html += renderFieldNodesHtml(val, dotPath, depth + 1, type === 'array');
+        } else {
+            const editBtn = !isRootId
+                ? `<button class="btn-icon" title="編集" onclick='openFieldEditorModal(${JSON.stringify(dotPath)}, ${JSON.stringify(val)}, false, ${isParentArray}, ${JSON.stringify(parentPath)}, ${isParentArray ? Number(key) : -1})'>✎</button>`
+                : `<button class="btn-icon" title="_idをコピー" onclick='navigator.clipboard?.writeText(${JSON.stringify(String(val))});showToast("_id をコピーしました")'>📋</button>`;
+            const delBtn = (!isRootId && !isParentArray)
+                ? `<button class="btn-icon" style="color:var(--danger);" title="フィールド削除" onclick='unsetDocField(${JSON.stringify(dotPath)})'>🗑</button>`
+                : (isParentArray ? `<button class="btn-icon" style="color:var(--danger);" title="要素削除" onclick='removeArrayElement(${JSON.stringify(parentPath)}, ${Number(key)})'>🗑</button>` : '');
+
+            html += `
+                <div class="field-row" style="padding-left:${padLeft}px;">
+                    <div class="field-left">
+                        <span class="field-key">${keyLabel}</span>
+                        <span class="field-sep">:</span>
+                        ${formatScalarHtml(val, type)}
+                    </div>
+                    <div class="field-right">
+                        <span class="type-tag">${type}</span>
+                        <span class="row-actions">${editBtn}${delBtn}</span>
+                    </div>
+                </div>`;
+        }
+    }
+    return html;
+}
+
+function renderFieldPane() {
+    const tree = document.getElementById('fieldPaneTree');
+    const title = document.getElementById('fieldPaneTitle');
+    const actions = document.getElementById('fieldPaneActions');
+    const addRow = document.getElementById('addFieldActionRow');
+
+    if (!selectedDoc) {
+        title.textContent = 'フィールド';
+        actions.style.display = 'none';
+        addRow.style.display = 'none';
+        tree.innerHTML = `<div class="empty-pane">ドキュメントを選択してください</div>`;
+        return;
+    }
+
+    title.textContent = String(selectedDoc._id);
+    actions.style.display = 'flex';
+    addRow.style.display = 'block';
+    tree.innerHTML = renderFieldNodesHtml(selectedDoc, '', 0, false);
+}
+
+function getByDotPath(obj, path) {
+    return path.split('.').reduce((acc, k) => (acc && acc[k] !== undefined ? acc[k] : undefined), obj);
+}
+
+async function unsetDocField(dotPath) {
+    if (!selectedDoc || !selectedCol) return;
+    if (!confirm(`フィールド "${dotPath}" を削除しますか？`)) return;
+    const { data } = await callCgi({
+        action: 'updateOne',
+        collection: selectedCol,
+        filter: { _id: selectedDoc._id },
+        update: { $unset: { [dotPath]: 1 } }
+    });
+    if (!data.ok) { alert(data.error); return; }
+    showToast(`フィールド "${dotPath}" を削除しました`);
+    await loadDocumentsForSelectedCollection(true);
+}
+
+async function removeArrayElement(arrayDotPath, elemIdx) {
+    if (!selectedDoc || !selectedCol) return;
+    const curArr = getByDotPath(selectedDoc, arrayDotPath);
+    if (!Array.isArray(curArr)) return;
+    const nextArr = curArr.filter((_, i) => i !== elemIdx);
+    const { data } = await callCgi({
+        action: 'updateOne',
+        collection: selectedCol,
+        filter: { _id: selectedDoc._id },
+        update: { $set: { [arrayDotPath]: nextArr } }
+    });
+    if (!data.ok) { alert(data.error); return; }
+    showToast(`配列要素 [${elemIdx}] を削除しました`);
+    await loadDocumentsForSelectedCollection(true);
+}
+
+async function deleteSelectedDocument() {
+    if (!selectedDoc || !selectedCol) return;
+    if (!confirm(`ドキュメント "${selectedDoc._id}" を削除しますか？`)) return;
+    const { data } = await callCgi({
+        action: 'deleteOne',
+        collection: selectedCol,
+        filter: { _id: selectedDoc._id }
+    });
+    if (!data.ok) { alert(data.error); return; }
+    selectedDoc = null;
+    showToast('ドキュメントを削除しました');
+    await refreshCollections(true);
+}
+
+async function confirmDropSelectedCollection() {
+    if (!selectedCol) return;
+    if (!confirm(`コレクション "${selectedCol}" 内の全ドキュメントとインデックスを削除しますか？`)) return;
+    const { data } = await callCgi({ action: 'dropCollection', collection: selectedCol });
+    if (!data.ok) { alert(data.error); return; }
+    showToast(`コレクション "${selectedCol}" を削除しました`);
+    selectedCol = '';
+    selectedDoc = null;
+    await refreshCollections(false);
+}
+
+// ============================================================================
+// Firestore-Style Modals (Add/Edit Field, Add Document, Start Collection, JSON Edit)
+// ============================================================================
+
+function openModal(html) {
+    document.getElementById('modalContent').innerHTML = html;
+    document.getElementById('modalBackdrop').classList.add('open');
+}
+function closeModal() {
+    document.getElementById('modalBackdrop').classList.remove('open');
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+function coerceTypedInput(type, rawVal) {
+    if (type === 'null') return null;
+    if (type === 'boolean') return rawVal === 'true' || rawVal === true;
+    if (type === 'number') {
+        const n = Number(rawVal);
+        if (Number.isNaN(n)) throw new Error('有効な数値を入力してください');
+        return n;
+    }
+    if (type === 'string') return String(rawVal);
+    if (type === 'map' || type === 'array') {
+        const parsed = JSON.parse(rawVal);
+        if (type === 'array' && !Array.isArray(parsed)) throw new Error('JSON配列 [...] を入力してください');
+        if (type === 'map' && (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))) {
+            throw new Error('JSONオブジェクト {...} を入力してください');
+        }
+        return parsed;
+    }
+    return rawVal;
+}
+
+function openFieldEditorModal(targetPath, currentVal, isAddMode, isArrayElem = false, arrayParentPath = '', arrayIdx = -1) {
+    const initType = isAddMode ? 'string' : detectFirestoreType(currentVal);
+    const initStr = isAddMode
+        ? ''
+        : ((initType === 'map' || initType === 'array') ? JSON.stringify(currentVal, null, 2) : String(currentVal ?? ''));
+
+    openModal(`
+        <h3 class="modal-title">${isAddMode ? (targetPath ? `"${esc(targetPath)}" にサブフィールド追加` : 'フィールドを追加') : `フィールド編集: ${esc(targetPath)}`}</h3>
+        ${isAddMode ? `
+        <div class="form-group">
+            <label class="form-label">フィールド名</label>
+            <input type="text" id="mdlFieldName" class="mono" placeholder="例: status, score">
+        </div>` : ''}
+        <div class="form-group">
+            <label class="form-label">型 (Type)</label>
+            <select id="mdlFieldType" onchange="syncModalValueInput()">
+                <option value="string" ${initType==='string'?'selected':''}>string</option>
+                <option value="number" ${initType==='number'?'selected':''}>number</option>
+                <option value="boolean" ${initType==='boolean'?'selected':''}>boolean</option>
+                <option value="map" ${initType==='map'?'selected':''}>map (object)</option>
+                <option value="array" ${initType==='array'?'selected':''}>array</option>
+                <option value="null" ${initType==='null'?'selected':''}>null</option>
+            </select>
+        </div>
+        <div class="form-group" id="mdlValWrap">
+            <label class="form-label">値 (Value)</label>
+            <div id="mdlValSlot"></div>
+        </div>
+        <div id="mdlErr" class="err-text"></div>
+        <div class="modal-footer">
+            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
+            <button id="mdlSaveFieldBtn">保存</button>
+        </div>
+    `);
+
+    window._mdlInitVal = initStr;
+    syncModalValueInput(true);
+
+    document.getElementById('mdlSaveFieldBtn').onclick = async () => {
+        const errEl = document.getElementById('mdlErr');
+        errEl.textContent = '';
+        try {
+            const t = document.getElementById('mdlFieldType').value;
+            const rawEl = document.getElementById('mdlFieldVal');
+            const val = coerceTypedInput(t, rawEl ? rawEl.value : '');
+
+            let setSpec = {};
+            if (isAddMode) {
+                const fn = document.getElementById('mdlFieldName').value.trim();
+                if (!fn || fn === '_id') throw new Error('有効なフィールド名を入力してください (_id以外)');
+                const fullPath = targetPath ? `${targetPath}.${fn}` : fn;
+                setSpec[fullPath] = val;
+            } else if (isArrayElem && arrayParentPath) {
+                const arrClone = [...getByDotPath(selectedDoc, arrayParentPath)];
+                arrClone[arrayIdx] = val;
+                setSpec[arrayParentPath] = arrClone;
+            } else {
+                setSpec[targetPath] = val;
+            }
+
+            const { data } = await callCgi({
+                action: 'updateOne',
+                collection: selectedCol,
+                filter: { _id: selectedDoc._id },
+                update: { $set: setSpec }
+            });
+            if (!data.ok) throw new Error(data.error);
+            closeModal();
+            showToast('フィールドを更新しました');
+            await loadDocumentsForSelectedCollection(true);
+        } catch (e) {
+            errEl.textContent = e.message;
+        }
+    };
+}
+
+function syncModalValueInput(useInitial = false) {
+    const t = document.getElementById('mdlFieldType').value;
+    const wrap = document.getElementById('mdlValWrap');
+    const slot = document.getElementById('mdlValSlot');
+    const v = useInitial ? window._mdlInitVal : '';
+
+    if (t === 'null') {
+        wrap.style.display = 'none';
+        slot.innerHTML = '';
+        return;
+    }
+    wrap.style.display = 'block';
+    if (t === 'boolean') {
+        slot.innerHTML = `<select id="mdlFieldVal"><option value="true" ${v==='true'?'selected':''}>true</option><option value="false" ${v==='false'?'selected':''}>false</option></select>`;
+    } else if (t === 'map' || t === 'array') {
+        const def = useInitial && v ? v : (t === 'map' ? '{\n  \n}' : '[\n  \n]');
+        slot.innerHTML = `<textarea id="mdlFieldVal" class="mono" style="min-height:120px;">${esc(def)}</textarea>`;
+    } else {
+        slot.innerHTML = `<input type="${t==='number'?'number':'text'}" step="any" id="mdlFieldVal" class="mono" value="${esc(v)}">`;
+    }
+}
+
+function openRawJsonDocEditor() {
+    if (!selectedDoc) return;
+    const editable = { ...selectedDoc };
+    delete editable._id;
+    openModal(`
+        <h3 class="modal-title">JSON ドキュメント編集 (<span class="mono">${esc(String(selectedDoc._id))}</span>)</h3>
+        <div class="form-group">
+            <label class="form-label">ドキュメント内容 (<code>_id</code> は自動的に維持されます)</label>
+            <textarea id="mdlRawDocJson" class="mono" style="min-height:240px;">${esc(JSON.stringify(editable, null, 2))}</textarea>
+        </div>
+        <div id="mdlErr" class="err-text"></div>
+        <div class="modal-footer">
+            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
+            <button onclick="saveRawJsonDoc()">上書き保存</button>
+        </div>
+    `);
+}
+
+async function saveRawJsonDoc() {
+    const errEl = document.getElementById('mdlErr');
+    try {
+        const parsed = JSON.parse(document.getElementById('mdlRawDocJson').value);
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error('ルートは JSON オブジェクト {...} である必要があります');
+        }
+        const { data } = await callCgi({
+            action: 'updateOne',
+            collection: selectedCol,
+            filter: { _id: selectedDoc._id },
+            update: parsed
+        });
+        if (!data.ok) throw new Error(data.error);
+        closeModal();
+        showToast('ドキュメントを保存しました');
+        await loadDocumentsForSelectedCollection(true);
+    } catch (e) {
+        errEl.textContent = e.message;
+    }
+}
+
+function renderDocBuilderModalHtml(needColName) {
+    return `
+        <h3 class="modal-title">${needColName ? 'コレクションを開始' : `"${esc(selectedCol)}" にドキュメントを追加`}</h3>
+        ${needColName ? `
+        <div class="form-group">
+            <label class="form-label">コレクション ID（英数字・ハイフン・アンダースコア）</label>
+            <input type="text" id="mdlNewColName" class="mono" placeholder="例: users, game_saves">
+        </div>` : ''}
+        <div class="form-group">
+            <label class="form-label">ドキュメント ID (<code>_id</code>) — 空欄で 24桁 ObjectId を自動採番</label>
+            <input type="text" id="mdlNewDocId" class="mono" placeholder="自動ID（空欄のまま）">
+        </div>
+        <div class="form-group">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <label class="form-label" style="margin:0;">フィールド定義</label>
+                <span class="crumb-link" style="font-size:12px;" onclick="toggleBuilderJsonMode()">フォーム / JSON 切替</span>
+            </div>
+            <div id="builderRowsWrap">
+                <div id="builderRows"></div>
+                <button class="btn-subtle btn-sm" type="button" onclick="appendBuilderRow()">＋ フィールド行を追加</button>
+            </div>
+            <div id="builderJsonWrap" style="display:none;">
+                <textarea id="builderRawJson" class="mono" style="min-height:160px;">{\n  "name": "サンプル",\n  "createdAt": ${Math.floor(Date.now()/1000)}\n}</textarea>
+            </div>
+        </div>
+        <div id="mdlErr" class="err-text"></div>
+        <div class="modal-footer">
+            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
+            <button onclick="submitNewDocument(${needColName})">保存</button>
+        </div>
+    `;
+}
+
+function openStartCollectionModal() {
+    openModal(renderDocBuilderModalHtml(true));
+    appendBuilderRow('name', 'string', '');
+}
+
+function openAddDocumentModal() {
+    if (!selectedCol) return;
+    openModal(renderDocBuilderModalHtml(false));
+    appendBuilderRow('', 'string', '');
+}
+
+function appendBuilderRow(k = '', t = 'string', v = '') {
+    const container = document.getElementById('builderRows');
+    const div = document.createElement('div');
+    div.className = 'field-builder-row';
+    div.innerHTML = `
+        <input type="text" class="b-key mono" placeholder="フィールド" value="${esc(k)}">
+        <select class="b-type">
+            <option value="string" ${t==='string'?'selected':''}>string</option>
+            <option value="number" ${t==='number'?'selected':''}>number</option>
+            <option value="boolean" ${t==='boolean'?'selected':''}>boolean</option>
+            <option value="null" ${t==='null'?'selected':''}>null</option>
+            <option value="map" ${t==='map'?'selected':''}>map JSON</option>
+            <option value="array" ${t==='array'?'selected':''}>array JSON</option>
+        </select>
+        <input type="text" class="b-val mono" placeholder="値" value="${esc(v)}">
+        <button type="button" class="btn-icon" style="color:var(--danger);" onclick="this.parentElement.remove()">✕</button>
+    `;
+    container.appendChild(div);
+}
+
+function toggleBuilderJsonMode() {
+    const rw = document.getElementById('builderRowsWrap');
+    const jw = document.getElementById('builderJsonWrap');
+    const toJson = (jw.style.display === 'none');
+    rw.style.display = toJson ? 'none' : 'block';
+    jw.style.display = toJson ? 'block' : 'none';
+}
+
+async function submitNewDocument(needColName) {
+    const errEl = document.getElementById('mdlErr');
+    errEl.textContent = '';
+    try {
+        const col = needColName
+            ? document.getElementById('mdlNewColName').value.trim()
+            : selectedCol;
+        if (!col) throw new Error('コレクション ID を入力してください');
+
+        let doc = {};
+        if (document.getElementById('builderJsonWrap').style.display !== 'none') {
+            doc = JSON.parse(document.getElementById('builderRawJson').value);
+            if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) {
+                throw new Error('JSON オブジェクト {...} を入力してください');
+            }
+        } else {
+            const rows = document.querySelectorAll('#builderRows .field-builder-row');
+            for (const r of rows) {
+                const k = r.querySelector('.b-key').value.trim();
+                const t = r.querySelector('.b-type').value;
+                const v = r.querySelector('.b-val').value;
+                if (!k) continue;
+                doc[k] = coerceTypedInput(t, v);
+            }
+        }
+
+        const customId = document.getElementById('mdlNewDocId').value.trim();
+        if (customId !== '') doc._id = customId;
+
+        const { data } = await callCgi({ action: 'insertOne', collection: col, document: doc });
+        if (!data.ok) throw new Error(data.error);
+
+        closeModal();
+        selectedCol = col;
+        showToast('ドキュメントを追加しました');
+        await refreshCollections(true);
+        const newId = data.result.inserted_id;
+        const found = currentDocs.find(d => d._id === newId);
+        if (found) {
+            selectedDoc = found;
+            renderDocumentPane();
+            renderFieldPane();
+            renderBreadcrumbs();
+        }
+    } catch (e) {
+        errEl.textContent = e.message;
+    }
+}
+
+// ============================================================================
+// Tab 2: Indexes Management
+// ============================================================================
+
+function renderIndexesTable() {
+    const tbody = document.getElementById('indexesTableBody');
+    const rows = [];
+    for (const c of collectionsMeta) {
+        for (const ix of (c.indexes || [])) {
+            const isPrimary = (ix.field === '_id');
+            rows.push(`
+                <tr>
+                    <td class="mono"><strong>${esc(c.name)}</strong></td>
+                    <td class="mono">${esc(ix.field)}</td>
+                    <td class="mono" style="color:var(--text-secondary);">${esc(ix.name)}</td>
+                    <td>${isPrimary
+                        ? '<span class="badge badge-ix">Primary Unique</span>'
+                        : (ix.unique ? '<span class="badge badge-warn">Unique</span>' : '<span class="badge badge-ok">Standard</span>')}</td>
+                    <td style="text-align:right;">
+                        ${isPrimary ? '<span style="color:var(--text-muted); font-size:12px;">システム必須</span>'
+                            : `<button class="btn-danger btn-sm" onclick="dropIndexAction('${esc(c.name)}','${esc(ix.field)}')">削除</button>`}
+                    </td>
+                </tr>`);
+        }
+    }
+    tbody.innerHTML = rows.length ? rows.join('') : `<tr><td colspan="5" class="empty-pane">インデックスがありません</td></tr>`;
+}
+
+function openCreateIndexModal() {
+    const colOpts = collectionsMeta.map(c => `<option value="${esc(c.name)}" ${c.name===selectedCol?'selected':''}>${esc(c.name)}</option>`).join('');
+    openModal(`
+        <h3 class="modal-title">インデックスを作成</h3>
+        <div class="form-group">
+            <label class="form-label">コレクション名</label>
+            ${colOpts ? `<select id="mdlIdxCol">${colOpts}</select>` : `<input type="text" id="mdlIdxCol" class="mono" placeholder="例: players">`}
+        </div>
+        <div class="form-group">
+            <label class="form-label">フィールドパス（ドット記法・配列フィールド対応）</label>
+            <input type="text" id="mdlIdxField" class="mono" placeholder="例: email, guild, stats.level">
+        </div>
+        <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+            <input type="checkbox" id="mdlIdxUnique"> ユニーク制約を有効にする (<code>unique: true</code>)
+        </label>
+        <div id="mdlErr" class="err-text"></div>
+        <div class="modal-footer">
+            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
+            <button onclick="submitCreateIndex()">作成</button>
+        </div>
+    `);
+}
+
+async function submitCreateIndex() {
+    const col = document.getElementById('mdlIdxCol').value.trim();
+    const field = document.getElementById('mdlIdxField').value.trim();
+    const unique = document.getElementById('mdlIdxUnique').checked;
+    const errEl = document.getElementById('mdlErr');
+    if (!col || !field) { errEl.textContent = 'コレクション名とフィールドパスを入力してください'; return; }
+    const { data } = await callCgi({ action: 'createIndex', collection: col, field, unique });
+    if (!data.ok) { errEl.textContent = data.error; return; }
+    closeModal();
+    showToast(`インデックス "${field}" を作成しました`);
+    await refreshCollections(true);
+}
+
+async function dropIndexAction(col, field) {
+    if (!confirm(`${col}.${field} のインデックスを削除しますか？`)) return;
+    const { data } = await callCgi({ action: 'dropIndex', collection: col, field });
+    if (!data.ok) { alert(data.error); return; }
+    showToast('インデックスを削除しました');
+    await refreshCollections(true);
+}
+
+// ============================================================================
+// Sample Seeder, MQL Console & Security Snippets
+// ============================================================================
+
+async function seedSampleData() {
+    await callCgi({ action: 'dropCollection', collection: 'players' });
+    await callCgi({ action: 'dropCollection', collection: 'items' });
+
+    await callCgi({
+        action: 'insertMany',
+        collection: 'players',
+        documents: [
+            { name: 'アリス', email: 'alice@example.jp', guild: 'Crimson', active: true, stats: { level: 48, hp: 3100, gold: 2400 }, tags: ['mage', 'leader'] },
+            { name: 'ボブ',   email: 'bob@example.jp',   guild: 'Crimson', active: true, stats: { level: 29, hp: 4200, gold: 850 },  tags: ['warrior', 'tank'] },
+            { name: 'クロエ', email: 'chloe@example.jp', guild: 'Azure',   active: true, stats: { level: 55, hp: 2850, gold: 5200 }, tags: ['rogue', 'mage'] },
+            { name: 'ダイキ', email: 'daiki@example.jp', guild: 'Azure',   active: false, stats: { level: 34, hp: 3600, gold: 1300 }, tags: ['cleric', 'support'] },
+            { name: 'エレナ', email: 'elena@example.jp', guild: 'Crimson', active: true, stats: { level: 61, hp: 3900, gold: 7400 }, tags: ['mage', 'archmage'] }
+        ]
+    });
+    await callCgi({ action: 'createIndex', collection: 'players', field: 'email', unique: true });
+    await callCgi({ action: 'createIndex', collection: 'players', field: 'guild', unique: false });
+
+    await callCgi({
+        action: 'insertMany',
+        collection: 'items',
+        documents: [
+            { code: 'SW-01', title: '紅蓮の長剣', rarity: 'SSR', atk: 185, price: 4500 },
+            { code: 'ST-02', title: '蒼穹の杖',   rarity: 'SSR', atk: 210, price: 5200 },
+            { code: 'PT-01', title: '上級回復薬', rarity: 'R',   atk: 0,   price: 120 }
+        ]
+    });
+    await callCgi({ action: 'createIndex', collection: 'items', field: 'code', unique: true });
+
+    selectedCol = 'players';
+    showToast('サンプルデータ (players / items) を投入しました');
+    switchMainTab('data');
+    await refreshCollections(true);
+}
+
+const MQL_PRESETS = {
+    find_mql: { action: "find", collection: "players", filter: { "stats.level": { "$gte": 30 }, "tags": "mage" }, sort: { "stats.level": -1 } },
+    find_ix: { action: "findOne", collection: "players", filter: { "email": "chloe@example.jp" } },
+    insert_one: { action: "insertOne", collection: "players", document: { name: "レン", email: "ren@example.jp", guild: "Emerald", active: true, stats: { level: 41, hp: 2600, gold: 1900 }, tags: ["archer"] } },
+    update_ops: { action: "updateOne", collection: "players", filter: { "email": "bob@example.jp" }, update: { "$inc": { "stats.level": 1, "stats.gold": 500 }, "$addToSet": { "tags": "elite" } } },
+    agg_group: { action: "aggregate", collection: "players", pipeline: [ { "$group": { "_id": "$guild", "members": { "$count": 1 }, "avg_lv": { "$avg": "$stats.level" }, "total_gold": { "$sum": "$stats.gold" } } }, { "$sort": { "total_gold": -1 } } ] },
+    agg_unwind: { action: "aggregate", collection: "players", pipeline: [ { "$unwind": "$tags" }, { "$group": { "_id": "$tags", "count": { "$count": 1 }, "holders": { "$push": "$name" } } }, { "$sort": { "count": -1 } } ] }
+};
+
+function loadMqlPreset(k) {
+    if (MQL_PRESETS[k]) document.getElementById('mqlEditor').value = JSON.stringify(MQL_PRESETS[k], null, 2);
+}
+
+async function runMqlConsole() {
+    const out = document.getElementById('mqlOutput');
+    const met = document.getElementById('mqlMetrics');
+    let payload;
+    try { payload = JSON.parse(document.getElementById('mqlEditor').value); }
+    catch (e) { out.textContent = 'JSON構文エラー: ' + e.message; return; }
+    out.textContent = '実行中...';
+    try {
+        const { httpMs, data } = await callCgi(payload);
+        const cls = String(data.plan || '').startsWith('IXSCAN') ? 'badge-ix' : 'badge-ok';
+        met.innerHTML = data.ok
+            ? `<span class="badge ${cls}">${esc(data.plan)}</span><span>走査 ${data.docs_examined} 件</span><span>Rust ${data.compute_ms} ms / 往復 ${httpMs.toFixed(1)} ms</span>`
+            : `<span class="badge badge-warn">${esc(data.code || 'ERROR')}</span>`;
+        out.textContent = JSON.stringify(data, null, 2);
+        if (['insertOne','insertMany','updateOne','updateMany','deleteOne','deleteMany','createIndex','dropIndex','dropCollection'].includes(payload.action)) {
+            refreshCollections(true);
+        }
+    } catch (e) {
+        out.textContent = e.message;
+    }
+}
+
+async function updateSecurity(patch) {
+    const { data } = await callCgi({ action: 'studioUpdateSecurity', ...patch });
+    if (!data.ok) { alert(data.error || '更新エラー'); return; }
+    applyAuthResult(data.result);
+    showToast('セキュリティ設定を更新しました');
+    renderSnippets();
+}
+
+function copyBox(id) {
+    const v = document.getElementById(id).value;
+    navigator.clipboard?.writeText(v);
+    showToast('クリップボードにコピーしました');
+}
+
+function renderSnippets() {
+    const ak = studioState.adminKey || '<ADMIN_API_KEY>';
+    const rk = studioState.readonlyKey || '<READONLY_API_KEY>';
+    document.getElementById('snippetBox').textContent =
+`# 1. AIエージェント セットアップスキル CLI (rustdoc_cli.py)
+python3 skills/rustdoc-db-setup/scripts/rustdoc_cli.py query \\
+  --url "${PUBLIC_ENDPOINT}" \\
+  --key "${ak}" \\
+  --json '{"action":"find","collection":"players","filter":{"stats.level":{"$gte":30}}}'
+
+// 2. フロントエンド JavaScript (Read-Only Key)
+const res = await fetch("${PUBLIC_ENDPOINT}", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-API-Key": "${rk}" },
+  body: JSON.stringify({
+    action: "find",
+    collection: "players",
+    filter: { "stats.level": { "$gte": 30 } },
+    sort: { "stats.level": -1 },
+    limit: 10
+  })
+});
+const { result } = await res.json();
+
+# 3. cURL による書き込み (Admin Key)
+curl -X POST "${PUBLIC_ENDPOINT}" \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: ${ak}" \\
+  -d '{"action":"insertOne","collection":"players","document":{"name":"Ken","stats":{"level":42}}}'`;
+}
+
+bootStudio();
+</script>
+</body>
+</html>
