@@ -1,12 +1,3 @@
-//! Direction 2 Conformance (`TLA+ Model -> Rust Implementation`):
-//! 1. Executes declarative scenario bundles (`formal/conformance/scenarios/tla_derived_scenarios.json`).
-//! 2. Runs a 5,000-transition deterministic State-Machine Refinement Fuzzer (20 seeds x 250 ops)
-//!    checking after every single step:
-//!    - On-disk state equals the abstract TLA+ reference state (`Abstraction(Disk) == Model`)
-//!    - `IXSCAN` query results equal full `COLLSCAN` results across scalar, missing, null,
-//!      int/float, and duplicate-element multikey arrays.
-//!    - Orphan `.tmp` crash artifacts never corrupt subsequent reads or writes.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -159,6 +150,7 @@ fn execute_tla_derived_scenario_bundles() {
                         readonly_key: step.get("ro_key").unwrap().as_str().unwrap().to_string(),
                         allow_public_read: step.get("public_read").unwrap().as_bool().unwrap(),
                         cors_origin: "*".to_string(),
+                        ..AuthConfig::default()
                     };
                     let supplied = step.get("supplied").unwrap().as_str().unwrap();
                     let act =
@@ -176,10 +168,6 @@ fn execute_tla_derived_scenario_bundles() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
-
-// ============================================================================
-// 5,000-Transition Reference State-Machine Refinement Fuzzer
-// ============================================================================
 
 struct XorShift64(u64);
 impl XorShift64 {
@@ -200,7 +188,7 @@ impl XorShift64 {
 #[derive(Clone)]
 struct RefModel {
     docs: Vec<Value>,
-    indexes: BTreeMap<String, bool>, // field -> unique
+    indexes: BTreeMap<String, bool>,
 }
 
 impl RefModel {
@@ -233,16 +221,16 @@ impl RefModel {
 
 fn random_field_val(rng: &mut XorShift64) -> Option<Value> {
     match rng.next_u32() % 9 {
-        0 => None, // missing field
+        0 => None,
         1 => Some(Value::Null),
         2 => Some(Value::Str("alpha".to_string())),
         3 => Some(Value::Str("beta".to_string())),
         4 => Some(Value::Int(10)),
-        5 => Some(Value::Float(10.0)), // tests Int(10) == Float(10.0) canonicalization!
+        5 => Some(Value::Float(10.0)),
         6 => Some(Value::Array(vec![])),
         7 => Some(Value::Array(vec![
             Value::Str("alpha".to_string()),
-            Value::Str("alpha".to_string()), // duplicate array element!
+            Value::Str("alpha".to_string()),
         ])),
         _ => Some(Value::Array(vec![
             Value::Null,
@@ -278,7 +266,6 @@ fn state_machine_refinement_5000_transitions() {
 
         for step in 0..250 {
             match rng.next_u32() % 7 {
-                // 0: InsertOne
                 0 => {
                     let id = *rng.pick(&ids);
                     let mut doc =
@@ -303,7 +290,6 @@ fn state_machine_refinement_5000_transitions() {
                         assert!(matches!(real_res, Err(DbError::DuplicateKey(_))));
                     }
                 }
-                // 1: UpdateOne
                 1 => {
                     let id = *rng.pick(&ids);
                     let filter =
@@ -337,7 +323,6 @@ fn state_machine_refinement_5000_transitions() {
                         model.docs = cand;
                     }
                 }
-                // 2: DeleteOne
                 2 => {
                     let id = *rng.pick(&ids);
                     let filter =
@@ -347,7 +332,6 @@ fn state_machine_refinement_5000_transitions() {
                     }
                     engine.delete_docs("c", &filter, false).unwrap();
                 }
-                // 3: CreateIndex (unique or non-unique on "tag")
                 3 => {
                     let uniq = (rng.next_u32() & 1) == 1;
                     let mut cand_idx = model.indexes.clone();
@@ -363,23 +347,19 @@ fn state_machine_refinement_5000_transitions() {
                         model.indexes = cand_idx;
                     }
                 }
-                // 4: DropIndex("tag")
                 4 => {
                     model.indexes.remove("tag");
                     engine.drop_index("c", "tag").unwrap();
                 }
-                // 5: Fault Injection — leave corrupt partial .tmp file on disk (simulated writer crash)
                 5 => {
                     let tmp_p = dir.join("collections").join(".c.ndjson.tmp");
                     let _ = fs::write(tmp_p, b"{\"_id\":\"CRASHED_HALF_WRITE");
                 }
-                // 6: Reopen DbEngine fresh from disk (simulated new CGI process invocation)
                 _ => {
                     engine = DbEngine::open(&dir).unwrap();
                 }
             }
 
-            // Invariant Check A: On-disk committed documents equal Reference Model documents
             let (_, _, all_real) = engine
                 .find_docs("c", &Value::Object(Vec::new()), None, None, 0, 1000, false)
                 .unwrap();
@@ -390,7 +370,6 @@ fn state_machine_refinement_5000_transitions() {
                 "seed {seed} step {step} disk state diverged from reference model"
             );
 
-            // Invariant Check B: IXSCAN == COLLSCAN across all 10 subtle probes
             for probe in &query_probes {
                 let (plan, _, ix_out) = engine
                     .find_docs("c", probe, None, None, 0, 1000, false)

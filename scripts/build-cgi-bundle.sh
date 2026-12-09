@@ -11,7 +11,7 @@ STAGE_DIR="$DIST_DIR/stage"
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/api" "$DIST_DIR"
 
-echo "[1/3] Building static CGI binary ($TARGET)..."
+echo "[1/3] Building static Pure-CGI binary ($TARGET)..."
 if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
     RUSTFLAGS="-C target-feature=+crt-static" cargo build --release -p rustdoc-cgi --target "$TARGET"
 else
@@ -20,16 +20,19 @@ fi
 
 cp "target/$TARGET/release/rustdb" "$STAGE_DIR/api/rustdb.cgi"
 chmod 755 "$STAGE_DIR/api" "$STAGE_DIR/api/rustdb.cgi"
-cp web/index.php "$STAGE_DIR/index.php"
-cp web/RustDocClient.php "$STAGE_DIR/RustDocClient.php"
+cp web/index.html "$STAGE_DIR/index.html"
 cp README.md "$STAGE_DIR/README.md"
 
-echo "[2/3] Verifying zero dynamic shared-library dependencies..."
+echo "[2/3] Verifying zero dynamic shared-library dependencies & zero PHP files..."
 if command -v readelf >/dev/null 2>&1; then
     if readelf -d "$STAGE_DIR/api/rustdb.cgi" | grep -q NEEDED; then
         echo "ERROR: Binary still has dynamic library dependencies!" >&2
         exit 1
     fi
+fi
+if find "$STAGE_DIR" -name '*.php' | grep -q .; then
+    echo "ERROR: Deployment bundle must contain zero PHP files!" >&2
+    exit 1
 fi
 
 echo "[3/3] Packaging dist/rustdoc-db-cgi-bundle.zip..."
@@ -52,6 +55,6 @@ with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslev
             zi.external_attr = (stat.S_IFREG | mode) << 16
             with open(full, "rb") as f:
                 zf.writestr(zi, f.read())
-print("Created bundle:", out_zip, os.path.getsize(out_zip), "bytes")
+print("Created zero-PHP bundle:", out_zip, os.path.getsize(out_zip), "bytes")
 EOF
 rm -rf "$STAGE_DIR"

@@ -11,6 +11,8 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
@@ -47,9 +49,14 @@ impl FileLockGuard {
         let op = if exclusive { LOCK_EX } else { LOCK_SH };
         let rc = unsafe { flock(file.as_raw_fd(), op) };
         if rc != 0 {
-            return Err(DbError::Io(
-                "Failed to acquire flock on database".to_string(),
-            ));
+            let os_err = std::io::Error::last_os_error();
+            let raw_no = os_err.raw_os_error().unwrap_or(0);
+            if !matches!(raw_no, 37 | 38 | 95) {
+                return Err(DbError::Io(format!(
+                    "Failed to acquire flock on database: {}",
+                    os_err
+                )));
+            }
         }
         Ok(Self { file })
     }
@@ -85,7 +92,10 @@ pub fn generate_object_id() -> String {
     )
 }
 
+const DATA_HTACCESS: &str = "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n";
+
 pub struct DbEngine {
+    data_dir: PathBuf,
     col_dir: PathBuf,
     lock_path: PathBuf,
 }
@@ -93,11 +103,36 @@ pub struct DbEngine {
 impl DbEngine {
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self, DbError> {
         let data_dir = data_dir.into();
+        let data_existed = data_dir.exists();
         let col_dir = data_dir.join("collections");
         fs::create_dir_all(&col_dir)
             .map_err(|e| DbError::Io(format!("Failed to create collections directory: {}", e)))?;
+        #[cfg(unix)]
+        {
+            if !data_existed {
+                let _ = fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let ht_path = data_dir.join(".htaccess");
+        if !ht_path.exists() {
+            if let Ok(mut f) = File::create(&ht_path) {
+                let _ = f.write_all(DATA_HTACCESS.as_bytes());
+                #[cfg(unix)]
+                {
+                    let _ = f.set_permissions(fs::Permissions::from_mode(0o644));
+                }
+            }
+        }
         let lock_path = data_dir.join(".db.lock");
-        Ok(Self { col_dir, lock_path })
+        Ok(Self {
+            data_dir,
+            col_dir,
+            lock_path,
+        })
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     pub fn validate_collection_name(name: &str) -> Result<(), DbError> {

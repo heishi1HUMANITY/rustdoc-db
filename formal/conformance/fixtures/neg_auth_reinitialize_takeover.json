@@ -1,0 +1,49 @@
+{
+  "model": "RustDocAuth",
+  "expect_valid": false,
+  "description": "Negative fixture: attacker overwrites an already-initialized database via studioSetup (violates SetupNeverAllowedOnceInitialized)",
+  "states": [
+    {
+      "initialized": false,
+      "active_admin_key": "",
+      "active_ro_key": "",
+      "active_session": "",
+      "allow_public_read": false,
+      "revoked_creds": [],
+      "req_key": "",
+      "req_action": "studioStatus",
+      "allowed": true,
+      "status": 200,
+      "role": "public_meta",
+      "lock": "LOCK_SH"
+    },
+    {
+      "initialized": true,
+      "active_admin_key": "rk_admin_v1",
+      "active_ro_key": "rk_ro_v1",
+      "active_session": "rk_sess_s1",
+      "allow_public_read": false,
+      "revoked_creds": [],
+      "req_key": "",
+      "req_action": "studioStatus",
+      "allowed": true,
+      "status": 200,
+      "role": "public_meta",
+      "lock": "LOCK_SH"
+    },
+    {
+      "initialized": true,
+      "active_admin_key": "rk_admin_v1",
+      "active_ro_key": "rk_ro_v1",
+      "active_session": "rk_sess_s1",
+      "allow_public_read": false,
+      "revoked_creds": [],
+      "req_key": "",
+      "req_action": "studioSetup",
+      "allowed": true,
+      "status": 200,
+      "role": "admin",
+      "lock": "LOCK_EX"
+    }
+  ]
+}
