@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0.0",
+  "scenarios": [
+    {
+      "id": "SCEN-01-crash-orphan-tmp-hygiene",
+      "tla_model": "RustDocStorage",
+      "description": "Corrupt partial .tmp files left by a crashed writer never corrupt reads and are cleaned by the next exclusive commit",
+      "steps": [
+        { "op": "insertOne", "collection": "users", "doc": { "_id": "u1", "email": "a@example.jp", "lv": 10 }, "expect_ok": true },
+        { "op": "injectCorruptTmp", "collection": "users", "raw_bytes": "{\"_id\":\"corrupt_half_json" },
+        { "op": "find", "collection": "users", "filter": {}, "expect_ids": ["u1"] },
+        { "op": "insertOne", "collection": "users", "doc": { "_id": "u2", "email": "b@example.jp", "lv": 20 }, "expect_ok": true },
+        { "op": "assertNoTmpFiles", "collection": "users" },
+        { "op": "find", "collection": "users", "filter": {}, "expect_ids": ["u1", "u2"] }
+      ]
+    },
+    {
+      "id": "SCEN-02-unique-index-atomic-rejection",
+      "tla_model": "RustDocStorage",
+      "description": "E11000 duplicate key error on insertMany or updateOne aborts atomically before mutating committed disk state",
+      "steps": [
+        { "op": "createIndex", "collection": "users", "field": "email", "unique": true, "expect_ok": true },
+        { "op": "insertOne", "collection": "users", "doc": { "_id": "u1", "email": "alice@example.jp" }, "expect_ok": true },
+        { "op": "insertMany", "collection": "users", "docs": [
+            { "_id": "u2", "email": "bob@example.jp" },
+            { "_id": "u3", "email": "alice@example.jp" }
+          ], "expect_ok": false, "expect_code": "E11000_DUPLICATE_KEY" },
+        { "op": "find", "collection": "users", "filter": {}, "expect_ids": ["u1"] }
+      ]
+    },
+    {
+      "id": "SCEN-03-ixscan-collscan-null-missing-multikey-equivalence",
+      "tla_model": "RustDocIndexEquivalence",
+      "description": "IXSCAN matches COLLSCAN identically across missing fields, explicit null, and duplicate-element multikey arrays",
+      "steps": [
+        { "op": "createIndex", "collection": "items", "field": "tags", "unique": false, "expect_ok": true },
+        { "op": "insertMany", "collection": "items", "docs": [
+            { "_id": "d_missing", "title": "No tags field" },
+            { "_id": "d_null", "tags": null },
+            { "_id": "d_dup_arr", "tags": ["mage", "mage", "fire"] },
+            { "_id": "d_empty_arr", "tags": [] },
+            { "_id": "d_scalar", "tags": "mage" }
+          ], "expect_ok": true },
+        { "op": "findCheckEquivalence", "collection": "items", "filter": { "tags": null }, "expect_plan": "IXSCAN(tags)", "expect_ids": ["d_missing", "d_null"] },
+        { "op": "findCheckEquivalence", "collection": "items", "filter": { "tags": "mage" }, "expect_plan": "IXSCAN(tags)", "expect_ids": ["d_dup_arr", "d_scalar"] },
+        { "op": "findCheckEquivalence", "collection": "items", "filter": { "tags": { "$in": ["fire", null] } }, "expect_plan": "IXSCAN(tags)", "expect_ids": ["d_missing", "d_null", "d_dup_arr"] }
+      ]
+    },
+    {
+      "id": "SCEN-04-rbac-rotation-and-public-read-isolation",
+      "tla_model": "RustDocAuth",
+      "description": "Rotated keys are immediately revoked, ReadOnly key gets 403 on write/DDL, and non-empty invalid keys never downgrade to public read",
+      "steps": [
+        { "op": "authCheck", "admin_key": "rk_admin_v1_00000000", "ro_key": "rk_ro_v1_00000000", "public_read": false, "supplied": "", "action": "find", "expect_status": 401 },
+        { "op": "authCheck", "admin_key": "rk_admin_v1_00000000", "ro_key": "rk_ro_v1_00000000", "public_read": true, "supplied": "", "action": "find", "expect_status": 200 },
+        { "op": "authCheck", "admin_key": "rk_admin_v1_00000000", "ro_key": "rk_ro_v1_00000000", "public_read": true, "supplied": "forged_bad_key", "action": "find", "expect_status": 401 },
+        { "op": "authCheck", "admin_key": "rk_admin_v1_00000000", "ro_key": "rk_ro_v1_00000000", "public_read": true, "supplied": "", "action": "insertOne", "expect_status": 401 },
+        { "op": "authCheck", "admin_key": "rk_admin_v1_00000000", "ro_key": "rk_ro_v1_00000000", "public_read": true, "supplied": "rk_ro_v1_00000000", "action": "insertOne", "expect_status": 403 },
+        { "op": "authCheck", "admin_key": "rk_admin_v2_00000000", "ro_key": "rk_ro_v1_00000000", "public_read": false, "supplied": "rk_admin_v1_00000000", "action": "find", "expect_status": 401 }
+      ]
+    }
+  ]
+}

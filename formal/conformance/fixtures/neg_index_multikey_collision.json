@@ -1,0 +1,34 @@
+{
+  "model": "RustDocIndexEquivalence",
+  "expect_valid": false,
+  "description": "Negative fixture: unique multikey index activated despite cross-document collision on element 'a'",
+  "states": [
+    {
+      "active_ids": [],
+      "docs": {
+        "d1": { "kind": "missing", "val": "", "arr": [] },
+        "d2": { "kind": "missing", "val": "", "arr": [] }
+      },
+      "index_enabled": false,
+      "index_unique": false
+    },
+    {
+      "active_ids": ["d1"],
+      "docs": {
+        "d1": { "kind": "scalar", "val": "a", "arr": [] },
+        "d2": { "kind": "missing", "val": "", "arr": [] }
+      },
+      "index_enabled": false,
+      "index_unique": false
+    },
+    {
+      "active_ids": ["d1", "d2"],
+      "docs": {
+        "d1": { "kind": "scalar", "val": "a", "arr": [] },
+        "d2": { "kind": "array", "val": "", "arr": ["a", "b"] }
+      },
+      "index_enabled": true,
+      "index_unique": true
+    }
+  ]
+}

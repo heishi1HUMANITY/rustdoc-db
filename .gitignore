@@ -1,0 +1,9 @@
+/target/
+/dist/
+/formal/states/
+/formal/*.jar
+/formal/conformance/.work/
+/web/db_data/
+/web/api/
+*.swp
+.DS_Store

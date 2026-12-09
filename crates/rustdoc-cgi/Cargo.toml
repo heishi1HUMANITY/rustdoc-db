@@ -1,0 +1,15 @@
+[package]
+name = "rustdoc-cgi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "CGI (RFC 3875) and CLI binary entrypoint for RustDocDB"
+
+[[bin]]
+name = "rustdb"
+path = "src/main.rs"
+
+[dependencies]
+rustdoc-core = { path = "../rustdoc-core" }

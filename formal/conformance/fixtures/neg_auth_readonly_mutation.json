@@ -1,0 +1,31 @@
+{
+  "model": "RustDocAuth",
+  "expect_valid": false,
+  "description": "Negative fixture: ReadOnly key permitted to execute insertOne (violates NoWriteOrDdlWithoutActiveAdminKey)",
+  "states": [
+    {
+      "active_admin_key": "rk_admin_v1",
+      "active_ro_key": "rk_ro_v1",
+      "allow_public_read": false,
+      "revoked_keys": [],
+      "req_key": "",
+      "req_action": "ping",
+      "allowed": false,
+      "status": 401,
+      "role": "none",
+      "lock": "NONE"
+    },
+    {
+      "active_admin_key": "rk_admin_v1",
+      "active_ro_key": "rk_ro_v1",
+      "allow_public_read": false,
+      "revoked_keys": [],
+      "req_key": "rk_ro_v1",
+      "req_action": "insertOne",
+      "allowed": true,
+      "status": 200,
+      "role": "readonly",
+      "lock": "LOCK_EX"
+    }
+  ]
+}

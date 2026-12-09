@@ -1,0 +1,28 @@
+{
+  "model": "RustDocStorage",
+  "expect_valid": false,
+  "description": "Negative fixture: acknowledged commit rolled back on disk (violates CommittedDurabilityInvariant)",
+  "states": [
+    {
+      "disk_committed": [],
+      "disk_tmp": "absent",
+      "unique_idx_enabled": false,
+      "disk_seq": 0,
+      "acked_ver": 0
+    },
+    {
+      "disk_committed": [{ "id": "id1", "ukey": "u1" }],
+      "disk_tmp": "absent",
+      "unique_idx_enabled": false,
+      "disk_seq": 1,
+      "acked_ver": 1
+    },
+    {
+      "disk_committed": [],
+      "disk_tmp": "partial_corrupt",
+      "unique_idx_enabled": false,
+      "disk_seq": 0,
+      "acked_ver": 1
+    }
+  ]
+}
