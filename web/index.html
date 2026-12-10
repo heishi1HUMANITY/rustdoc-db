@@ -657,7 +657,7 @@ pre.code-box {
         <div class="explorer-card">
             <div class="breadcrumb-bar">
                 <div class="crumb-path" id="breadcrumbPath">
-                    <span class="crumb-link" onclick="clearSelectionToRoot()">root</span>
+                    <span class="crumb-link" data-crumb="root">root</span>
                 </div>
                 <div id="explorerMetrics" style="display:flex; align-items:center; gap:8px; font-size:11.5px;"></div>
             </div>
@@ -894,7 +894,12 @@ function showToast(msg) {
 }
 
 function esc(s) {
-    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 function showView(viewId) {
@@ -931,24 +936,15 @@ async function callCgi(payload, useSession = true) {
     }
     const bodyStr = JSON.stringify(bodyObj);
     const t0 = performance.now();
-    let res = await fetch(CGI_URL, {
+    const res = await fetch(CGI_URL, {
         method: 'POST',
         headers,
         body: bodyStr,
         cache: 'no-store'
     });
-    let text = await res.text();
+    const text = await res.text();
     let data = null;
     try { data = JSON.parse(text); } catch (_) {}
-    if (!data && bodyStr.length <= 3500) {
-        const qs = '?json=' + encodeURIComponent(bodyStr);
-        const resGet = await fetch(CGI_URL + qs, { method: 'GET', headers, cache: 'no-store' });
-        const textGet = await resGet.text();
-        try {
-            const parsedGet = JSON.parse(textGet);
-            if (parsedGet) { res = resGet; text = textGet; data = parsedGet; }
-        } catch (_) {}
-    }
     const httpMs = performance.now() - t0;
     if (!data) {
         throw new Error(`CGI応答がJSONではありません (HTTP ${res.status})。\napi/ と api/rustdb.cgi が 755、db_data/ が書き込み可能か確認してください。\n応答先頭: ${text.slice(0, 140)}`);
@@ -1066,9 +1062,9 @@ function switchMainTab(tab) {
 
 function renderBreadcrumbs() {
     const box = document.getElementById('breadcrumbPath');
-    let html = `<span class="crumb-link" onclick="clearSelectionToRoot()">root</span>`;
+    let html = `<span class="crumb-link" data-crumb="root">root</span>`;
     if (selectedCol) {
-        html += ` <span>/</span> <span class="crumb-link" onclick="selectCollection('${esc(selectedCol)}')">${esc(selectedCol)}</span>`;
+        html += ` <span>/</span> <span class="crumb-link" data-crumb="col">${esc(selectedCol)}</span>`;
     }
     if (selectedDoc) {
         html += ` <span>/</span> <span class="mono" style="color:var(--text-primary); font-weight:600;">${esc(String(selectedDoc._id))}</span>`;
@@ -1121,18 +1117,18 @@ function renderCollectionPane() {
         box.innerHTML = `
             <div class="empty-pane">
                 <div style="margin-bottom:10px;">コレクションがありません</div>
-                <button class="btn-sm" onclick="seedSampleData()">サンプルデータを投入</button>
+                <button type="button" class="btn-sm" data-seed-sample="1">サンプルデータを投入</button>
             </div>`;
         return;
     }
-    box.innerHTML = collectionsMeta.map(c => {
+    box.innerHTML = collectionsMeta.map((c, idx) => {
         const active = (c.name === selectedCol) ? 'selected' : '';
         return `
-            <div class="list-item ${active}" onclick="selectCollection('${esc(c.name)}')">
+            <div class="list-item ${active}" data-col-idx="${idx}">
                 <div class="item-main">
                     <div class="item-title">📁 ${esc(c.name)}</div>
                 </div>
-                <span class="count-chip">${c.count}</span>
+                <span class="count-chip">${esc(c.count)}</span>
             </div>`;
     }).join('');
 }
@@ -1221,8 +1217,8 @@ async function loadDocumentsForSelectedCollection(preserveDocId = true) {
         const planCls = plan.startsWith('IXSCAN') ? 'badge-ix' : 'badge-ok';
         document.getElementById('explorerMetrics').innerHTML =
             `<span class="badge ${planCls}">${esc(plan)}</span>` +
-            `<span>走査 ${data.docs_examined} 件</span>` +
-            `<span>Rust ${data.compute_ms} ms / 往復 ${httpMs.toFixed(1)} ms</span>`;
+            `<span>走査 ${esc(data.docs_examined)} 件</span>` +
+            `<span>Rust ${esc(data.compute_ms)} ms / 往復 ${httpMs.toFixed(1)} ms</span>`;
 
         if (prevId !== null) {
             selectedDoc = currentDocs.find(d => d._id === prevId) || currentDocs[0] || null;
@@ -1264,7 +1260,7 @@ function renderDocumentPane() {
     box.innerHTML = currentDocs.map((doc, idx) => {
         const isSel = selectedDoc && (doc._id === selectedDoc._id);
         return `
-            <div class="list-item ${isSel ? 'selected' : ''}" onclick="selectDocumentByIndex(${idx})">
+            <div class="list-item ${isSel ? 'selected' : ''}" data-doc-idx="${idx}">
                 <div class="item-main">
                     <div class="item-title mono">${esc(String(doc._id))}</div>
                     <div class="item-sub">${esc(summarizeDocPreview(doc))}</div>
@@ -1285,6 +1281,8 @@ function selectDocumentByIndex(idx) {
 // Pane 3: Firestore Hierarchical Field Tree & Atomic Field Editing
 // ============================================================================
 
+let fieldActionRegistry = [];
+
 function detectFirestoreType(val) {
     if (val === null || val === undefined) return 'null';
     if (Array.isArray(val)) return 'array';
@@ -1297,7 +1295,7 @@ function detectFirestoreType(val) {
 function formatScalarHtml(val, type) {
     if (type === 'null') return `<span class="val-null">null</span>`;
     if (type === 'boolean') return `<span class="val-boolean">${val ? 'true' : 'false'}</span>`;
-    if (type === 'number') return `<span class="val-number mono">${val}</span>`;
+    if (type === 'number') return `<span class="val-number mono">${esc(val)}</span>`;
     if (type === 'string') return `<span class="val-string">"${esc(val)}"</span>`;
     return '';
 }
@@ -1313,19 +1311,34 @@ function renderFieldNodesHtml(objOrArr, parentPath, depth, isParentArray) {
         const dotPath = parentPath ? `${parentPath}.${key}` : key;
         const padLeft = 14 + depth * 18;
         const isRootId = (!parentPath && key === '_id');
-        const keyLabel = isParentArray ? `[${key}]` : esc(key);
+        const keyLabel = isParentArray ? `[${esc(key)}]` : esc(key);
 
         if (type === 'map' || type === 'array') {
             const summary = (type === 'array')
                 ? `[ ${val.length} items ]`
                 : `{ ${Object.keys(val).length} fields }`;
-            const addChildBtn = (!isParentArray && type === 'map')
-                ? `<button class="btn-icon" title="サブフィールド追加" onclick="openFieldEditorModal('${esc(dotPath)}', null, true)">＋</button>`
-                : '';
-            const editBtn = `<button class="btn-icon" title="編集" onclick='openFieldEditorModal(${JSON.stringify(dotPath)}, ${JSON.stringify(val)}, false, ${isParentArray})'>✎</button>`;
-            const delBtn = (!isRootId && !isParentArray)
-                ? `<button class="btn-icon" style="color:var(--danger);" title="削除" onclick='unsetDocField(${JSON.stringify(dotPath)})'>🗑</button>`
-                : (isParentArray ? `<button class="btn-icon" style="color:var(--danger);" title="要素削除" onclick='removeArrayElement(${JSON.stringify(parentPath)}, ${Number(key)})'>🗑</button>` : '');
+            let addChildBtn = '';
+            if (!isParentArray && type === 'map') {
+                const addIdx = fieldActionRegistry.push({ action: 'add-child', dotPath }) - 1;
+                addChildBtn = `<button type="button" class="btn-icon" title="サブフィールド追加" data-field-action="${addIdx}">＋</button>`;
+            }
+            const editIdx = fieldActionRegistry.push({
+                action: 'edit',
+                dotPath,
+                val,
+                isParentArray,
+                parentPath,
+                arrayIdx: isParentArray ? Number(key) : -1
+            }) - 1;
+            const editBtn = `<button type="button" class="btn-icon" title="編集" data-field-action="${editIdx}">✎</button>`;
+            let delBtn = '';
+            if (!isRootId && !isParentArray) {
+                const delIdx = fieldActionRegistry.push({ action: 'unset', dotPath }) - 1;
+                delBtn = `<button type="button" class="btn-icon" style="color:var(--danger);" title="削除" data-field-action="${delIdx}">🗑</button>`;
+            } else if (isParentArray) {
+                const delIdx = fieldActionRegistry.push({ action: 'remove-elem', parentPath, arrayIdx: Number(key) }) - 1;
+                delBtn = `<button type="button" class="btn-icon" style="color:var(--danger);" title="要素削除" data-field-action="${delIdx}">🗑</button>`;
+            }
 
             html += `
                 <div class="field-row" style="padding-left:${padLeft}px;">
@@ -1341,12 +1354,29 @@ function renderFieldNodesHtml(objOrArr, parentPath, depth, isParentArray) {
                 </div>`;
             html += renderFieldNodesHtml(val, dotPath, depth + 1, type === 'array');
         } else {
-            const editBtn = !isRootId
-                ? `<button class="btn-icon" title="編集" onclick='openFieldEditorModal(${JSON.stringify(dotPath)}, ${JSON.stringify(val)}, false, ${isParentArray}, ${JSON.stringify(parentPath)}, ${isParentArray ? Number(key) : -1})'>✎</button>`
-                : `<button class="btn-icon" title="_idをコピー" onclick='navigator.clipboard?.writeText(${JSON.stringify(String(val))});showToast("_id をコピーしました")'>📋</button>`;
-            const delBtn = (!isRootId && !isParentArray)
-                ? `<button class="btn-icon" style="color:var(--danger);" title="フィールド削除" onclick='unsetDocField(${JSON.stringify(dotPath)})'>🗑</button>`
-                : (isParentArray ? `<button class="btn-icon" style="color:var(--danger);" title="要素削除" onclick='removeArrayElement(${JSON.stringify(parentPath)}, ${Number(key)})'>🗑</button>` : '');
+            let editBtn = '';
+            if (!isRootId) {
+                const editIdx = fieldActionRegistry.push({
+                    action: 'edit',
+                    dotPath,
+                    val,
+                    isParentArray,
+                    parentPath,
+                    arrayIdx: isParentArray ? Number(key) : -1
+                }) - 1;
+                editBtn = `<button type="button" class="btn-icon" title="編集" data-field-action="${editIdx}">✎</button>`;
+            } else {
+                const copyIdx = fieldActionRegistry.push({ action: 'copy-id', idStr: String(val) }) - 1;
+                editBtn = `<button type="button" class="btn-icon" title="_idをコピー" data-field-action="${copyIdx}">📋</button>`;
+            }
+            let delBtn = '';
+            if (!isRootId && !isParentArray) {
+                const delIdx = fieldActionRegistry.push({ action: 'unset', dotPath }) - 1;
+                delBtn = `<button type="button" class="btn-icon" style="color:var(--danger);" title="フィールド削除" data-field-action="${delIdx}">🗑</button>`;
+            } else if (isParentArray) {
+                const delIdx = fieldActionRegistry.push({ action: 'remove-elem', parentPath, arrayIdx: Number(key) }) - 1;
+                delBtn = `<button type="button" class="btn-icon" style="color:var(--danger);" title="要素削除" data-field-action="${delIdx}">🗑</button>`;
+            }
 
             html += `
                 <div class="field-row" style="padding-left:${padLeft}px;">
@@ -1370,6 +1400,7 @@ function renderFieldPane() {
     const title = document.getElementById('fieldPaneTitle');
     const actions = document.getElementById('fieldPaneActions');
     const addRow = document.getElementById('addFieldActionRow');
+    fieldActionRegistry = [];
 
     if (!selectedDoc) {
         title.textContent = 'フィールド';
@@ -1492,7 +1523,7 @@ function openFieldEditorModal(targetPath, currentVal, isAddMode, isArrayElem = f
         </div>` : ''}
         <div class="form-group">
             <label class="form-label">型 (Type)</label>
-            <select id="mdlFieldType" onchange="syncModalValueInput()">
+            <select id="mdlFieldType">
                 <option value="string" ${initType==='string'?'selected':''}>string</option>
                 <option value="number" ${initType==='number'?'selected':''}>number</option>
                 <option value="boolean" ${initType==='boolean'?'selected':''}>boolean</option>
@@ -1507,15 +1538,17 @@ function openFieldEditorModal(targetPath, currentVal, isAddMode, isArrayElem = f
         </div>
         <div id="mdlErr" class="err-text"></div>
         <div class="modal-footer">
-            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
-            <button id="mdlSaveFieldBtn">保存</button>
+            <button type="button" class="btn-subtle" id="mdlCancelBtn">キャンセル</button>
+            <button type="button" id="mdlSaveFieldBtn">保存</button>
         </div>
     `);
 
     window._mdlInitVal = initStr;
     syncModalValueInput(true);
 
-    document.getElementById('mdlSaveFieldBtn').onclick = async () => {
+    document.getElementById('mdlFieldType').addEventListener('change', () => syncModalValueInput());
+    document.getElementById('mdlCancelBtn').addEventListener('click', closeModal);
+    document.getElementById('mdlSaveFieldBtn').addEventListener('click', async () => {
         const errEl = document.getElementById('mdlErr');
         errEl.textContent = '';
         try {
@@ -1550,7 +1583,7 @@ function openFieldEditorModal(targetPath, currentVal, isAddMode, isArrayElem = f
         } catch (e) {
             errEl.textContent = e.message;
         }
-    };
+    });
 }
 
 function syncModalValueInput(useInitial = false) {
@@ -1587,10 +1620,12 @@ function openRawJsonDocEditor() {
         </div>
         <div id="mdlErr" class="err-text"></div>
         <div class="modal-footer">
-            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
-            <button onclick="saveRawJsonDoc()">上書き保存</button>
+            <button type="button" class="btn-subtle" id="mdlCancelBtn">キャンセル</button>
+            <button type="button" id="mdlSaveRawDocBtn">上書き保存</button>
         </div>
     `);
+    document.getElementById('mdlCancelBtn').addEventListener('click', closeModal);
+    document.getElementById('mdlSaveRawDocBtn').addEventListener('click', saveRawJsonDoc);
 }
 
 async function saveRawJsonDoc() {
@@ -1630,11 +1665,11 @@ function renderDocBuilderModalHtml(needColName) {
         <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                 <label class="form-label" style="margin:0;">フィールド定義</label>
-                <span class="crumb-link" style="font-size:12px;" onclick="toggleBuilderJsonMode()">フォーム / JSON 切替</span>
+                <span class="crumb-link" id="mdlToggleBuilderJsonBtn" style="font-size:12px;">フォーム / JSON 切替</span>
             </div>
             <div id="builderRowsWrap">
                 <div id="builderRows"></div>
-                <button class="btn-subtle btn-sm" type="button" onclick="appendBuilderRow()">＋ フィールド行を追加</button>
+                <button class="btn-subtle btn-sm" type="button" id="mdlAppendBuilderRowBtn">＋ フィールド行を追加</button>
             </div>
             <div id="builderJsonWrap" style="display:none;">
                 <textarea id="builderRawJson" class="mono" style="min-height:160px;">{\n  "name": "サンプル",\n  "createdAt": ${Math.floor(Date.now()/1000)}\n}</textarea>
@@ -1642,20 +1677,29 @@ function renderDocBuilderModalHtml(needColName) {
         </div>
         <div id="mdlErr" class="err-text"></div>
         <div class="modal-footer">
-            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
-            <button onclick="submitNewDocument(${needColName})">保存</button>
+            <button type="button" class="btn-subtle" id="mdlCancelBtn">キャンセル</button>
+            <button type="button" id="mdlSubmitNewDocBtn">保存</button>
         </div>
     `;
 }
 
+function bindDocBuilderModalEvents(needColName) {
+    document.getElementById('mdlToggleBuilderJsonBtn').addEventListener('click', toggleBuilderJsonMode);
+    document.getElementById('mdlAppendBuilderRowBtn').addEventListener('click', () => appendBuilderRow());
+    document.getElementById('mdlCancelBtn').addEventListener('click', closeModal);
+    document.getElementById('mdlSubmitNewDocBtn').addEventListener('click', () => submitNewDocument(needColName));
+}
+
 function openStartCollectionModal() {
     openModal(renderDocBuilderModalHtml(true));
+    bindDocBuilderModalEvents(true);
     appendBuilderRow('name', 'string', '');
 }
 
 function openAddDocumentModal() {
     if (!selectedCol) return;
     openModal(renderDocBuilderModalHtml(false));
+    bindDocBuilderModalEvents(false);
     appendBuilderRow('', 'string', '');
 }
 
@@ -1674,8 +1718,9 @@ function appendBuilderRow(k = '', t = 'string', v = '') {
             <option value="array" ${t==='array'?'selected':''}>array JSON</option>
         </select>
         <input type="text" class="b-val mono" placeholder="値" value="${esc(v)}">
-        <button type="button" class="btn-icon" style="color:var(--danger);" onclick="this.parentElement.remove()">✕</button>
+        <button type="button" class="btn-icon mdl-remove-row-btn" style="color:var(--danger);">✕</button>
     `;
+    div.querySelector('.mdl-remove-row-btn').addEventListener('click', () => div.remove());
     container.appendChild(div);
 }
 
@@ -1740,12 +1785,20 @@ async function submitNewDocument(needColName) {
 // Tab 2: Indexes Management
 // ============================================================================
 
+let indexActionRegistry = [];
+
 function renderIndexesTable() {
     const tbody = document.getElementById('indexesTableBody');
+    indexActionRegistry = [];
     const rows = [];
     for (const c of collectionsMeta) {
         for (const ix of (c.indexes || [])) {
             const isPrimary = (ix.field === '_id');
+            let actionHtml = '<span style="color:var(--text-muted); font-size:12px;">システム必須</span>';
+            if (!isPrimary) {
+                const actIdx = indexActionRegistry.push({ col: c.name, field: ix.field }) - 1;
+                actionHtml = `<button type="button" class="btn-danger btn-sm" data-index-action="${actIdx}">削除</button>`;
+            }
             rows.push(`
                 <tr>
                     <td class="mono"><strong>${esc(c.name)}</strong></td>
@@ -1755,8 +1808,7 @@ function renderIndexesTable() {
                         ? '<span class="badge badge-ix">Primary Unique</span>'
                         : (ix.unique ? '<span class="badge badge-warn">Unique</span>' : '<span class="badge badge-ok">Standard</span>')}</td>
                     <td style="text-align:right;">
-                        ${isPrimary ? '<span style="color:var(--text-muted); font-size:12px;">システム必須</span>'
-                            : `<button class="btn-danger btn-sm" onclick="dropIndexAction('${esc(c.name)}','${esc(ix.field)}')">削除</button>`}
+                        ${actionHtml}
                     </td>
                 </tr>`);
         }
@@ -1781,10 +1833,12 @@ function openCreateIndexModal() {
         </label>
         <div id="mdlErr" class="err-text"></div>
         <div class="modal-footer">
-            <button class="btn-subtle" onclick="closeModal()">キャンセル</button>
-            <button onclick="submitCreateIndex()">作成</button>
+            <button type="button" class="btn-subtle" id="mdlCancelBtn">キャンセル</button>
+            <button type="button" id="mdlSubmitIdxBtn">作成</button>
         </div>
     `);
+    document.getElementById('mdlCancelBtn').addEventListener('click', closeModal);
+    document.getElementById('mdlSubmitIdxBtn').addEventListener('click', submitCreateIndex);
 }
 
 async function submitCreateIndex() {
@@ -1871,7 +1925,7 @@ async function runMqlConsole() {
         const { httpMs, data } = await callCgi(payload);
         const cls = String(data.plan || '').startsWith('IXSCAN') ? 'badge-ix' : 'badge-ok';
         met.innerHTML = data.ok
-            ? `<span class="badge ${cls}">${esc(data.plan)}</span><span>走査 ${data.docs_examined} 件</span><span>Rust ${data.compute_ms} ms / 往復 ${httpMs.toFixed(1)} ms</span>`
+            ? `<span class="badge ${cls}">${esc(data.plan)}</span><span>走査 ${esc(data.docs_examined)} 件</span><span>Rust ${esc(data.compute_ms)} ms / 往復 ${httpMs.toFixed(1)} ms</span>`
             : `<span class="badge badge-warn">${esc(data.code || 'ERROR')}</span>`;
         out.textContent = JSON.stringify(data, null, 2);
         if (['insertOne','insertMany','updateOne','updateMany','deleteOne','deleteMany','createIndex','dropIndex','dropCollection'].includes(payload.action)) {
@@ -1927,6 +1981,69 @@ curl -X POST "${PUBLIC_ENDPOINT}" \\
   -d '{"action":"insertOne","collection":"players","document":{"name":"Ken","stats":{"level":42}}}'`;
 }
 
+function bindExplorerDelegatedListeners() {
+    document.getElementById('fieldPaneTree').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-field-action]');
+        if (!btn) return;
+        const idx = Number(btn.dataset.fieldAction);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= fieldActionRegistry.length) return;
+        const entry = fieldActionRegistry[idx];
+        if (entry.action === 'add-child') {
+            openFieldEditorModal(entry.dotPath, null, true);
+        } else if (entry.action === 'edit') {
+            openFieldEditorModal(entry.dotPath, entry.val, false, entry.isParentArray, entry.parentPath, entry.arrayIdx);
+        } else if (entry.action === 'unset') {
+            unsetDocField(entry.dotPath);
+        } else if (entry.action === 'remove-elem') {
+            removeArrayElement(entry.parentPath, entry.arrayIdx);
+        } else if (entry.action === 'copy-id') {
+            navigator.clipboard?.writeText(entry.idStr);
+            showToast('_id をコピーしました');
+        }
+    });
+
+    document.getElementById('indexesTableBody').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-index-action]');
+        if (!btn) return;
+        const idx = Number(btn.dataset.indexAction);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= indexActionRegistry.length) return;
+        const entry = indexActionRegistry[idx];
+        dropIndexAction(entry.col, entry.field);
+    });
+
+    document.getElementById('colPaneList').addEventListener('click', (e) => {
+        const seedBtn = e.target.closest('[data-seed-sample]');
+        if (seedBtn) {
+            seedSampleData();
+            return;
+        }
+        const item = e.target.closest('[data-col-idx]');
+        if (!item) return;
+        const idx = Number(item.dataset.colIdx);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= collectionsMeta.length) return;
+        selectCollection(collectionsMeta[idx].name);
+    });
+
+    document.getElementById('docPaneList').addEventListener('click', (e) => {
+        const item = e.target.closest('[data-doc-idx]');
+        if (!item) return;
+        const idx = Number(item.dataset.docIdx);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= currentDocs.length) return;
+        selectDocumentByIndex(idx);
+    });
+
+    document.getElementById('breadcrumbPath').addEventListener('click', (e) => {
+        const el = e.target.closest('[data-crumb]');
+        if (!el) return;
+        if (el.dataset.crumb === 'root') {
+            clearSelectionToRoot();
+        } else if (el.dataset.crumb === 'col' && selectedCol) {
+            selectCollection(selectedCol);
+        }
+    });
+}
+
+bindExplorerDelegatedListeners();
 bootStudio();
 </script>
 </body>

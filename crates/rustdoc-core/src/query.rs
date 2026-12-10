@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::json::Value;
+use crate::json::{Value, MAX_JSON_DEPTH};
 
 // ============================================================================
 // MongoDB Query Language (MQL) Filter Matcher
@@ -203,15 +204,15 @@ fn match_pattern(text: &str, raw_pat: &str, ci_flag: bool) -> bool {
         ci = true;
         pat = rest;
     }
-    let hay = if ci {
-        text.to_lowercase()
+    let hay: Cow<'_, str> = if ci {
+        Cow::Owned(text.to_lowercase())
     } else {
-        text.to_string()
+        Cow::Borrowed(text)
     };
-    let pat_norm = if ci {
-        pat.to_lowercase()
+    let pat_norm: Cow<'_, str> = if ci {
+        Cow::Owned(pat.to_lowercase())
     } else {
-        pat.to_string()
+        Cow::Borrowed(pat)
     };
 
     for alt in pat_norm.split('|') {
@@ -219,7 +220,7 @@ fn match_pattern(text: &str, raw_pat: &str, ci_flag: bool) -> bool {
         let anchored_end = alt.ends_with('$');
         let core = alt.trim_start_matches('^').trim_end_matches('$');
         let matched = match (anchored_start, anchored_end) {
-            (true, true) => hay == core,
+            (true, true) => hay.as_ref() == core,
             (true, false) => hay.starts_with(core),
             (false, true) => hay.ends_with(core),
             (false, false) => hay.contains(core),
@@ -235,6 +236,24 @@ fn match_pattern(text: &str, raw_pat: &str, ci_flag: bool) -> bool {
 // MongoDB Update Operators ($set, $unset, $inc, $mul, $min, $max, $push, etc.)
 // ============================================================================
 
+fn validate_field_path(path: &str) -> Result<usize, String> {
+    if path.is_empty() {
+        return Err("Invalid empty field path segment".to_string());
+    }
+    let mut count = 0usize;
+    for seg in path.split('.') {
+        if seg.is_empty() {
+            return Err("Invalid empty field path segment".to_string());
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn is_id_path(path: &str) -> bool {
+    path == "_id" || path.starts_with("_id.")
+}
+
 pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
     let Some(entries) = update.as_object() else {
         return Err("Update specification must be a JSON object".to_string());
@@ -244,7 +263,6 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
     }
 
     let orig_id = doc.get("_id").cloned();
-    let before = doc.clone();
 
     // 全キーが $ 始まりならオペレータ更新、それ以外は置換ドキュメント
     let has_ops = entries.iter().any(|(k, _)| k.starts_with('$'));
@@ -253,9 +271,15 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
         if let Some(id_val) = orig_id {
             replacement.insert_front("_id".to_string(), id_val);
         }
-        *doc = replacement;
-        return Ok(*doc != before);
+        replacement.validate_depth(MAX_JSON_DEPTH)?;
+        if *doc != replacement {
+            *doc = replacement;
+            return Ok(true);
+        }
+        return Ok(false);
     }
+
+    let mut modified = false;
 
     for (op, spec) in entries {
         let Some(fields) = spec.as_object() else {
@@ -267,7 +291,11 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if path == "_id" {
                         continue;
                     }
-                    doc.set_path(path, val.clone());
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    modified |= doc.try_set_path(path, val.clone())?;
                 }
             }
             "$unset" => {
@@ -275,7 +303,11 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if path == "_id" {
                         continue;
                     }
-                    doc.unset_path(path);
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    modified |= doc.try_unset_path(path)?;
                 }
             }
             "$inc" => {
@@ -283,8 +315,12 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if path == "_id" {
                         continue;
                     }
-                    let cur = doc.get_path(path).cloned().unwrap_or(Value::Int(0));
-                    let next = match (&cur, delta) {
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    let cur = doc.get_path(path).unwrap_or(&Value::Int(0));
+                    let next = match (cur, delta) {
                         (Value::Int(a), Value::Int(b)) => Value::Int(a.saturating_add(*b)),
                         (a, b) => {
                             let fa = a.as_f64().unwrap_or(0.0);
@@ -294,7 +330,7 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                             Value::Float(fa + fb)
                         }
                     };
-                    doc.set_path(path, next);
+                    modified |= doc.try_set_path(path, next)?;
                 }
             }
             "$mul" => {
@@ -302,8 +338,12 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if path == "_id" {
                         continue;
                     }
-                    let cur = doc.get_path(path).cloned().unwrap_or(Value::Int(0));
-                    let next = match (&cur, factor) {
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    let cur = doc.get_path(path).unwrap_or(&Value::Int(0));
+                    let next = match (cur, factor) {
                         (Value::Int(a), Value::Int(b)) => Value::Int(a.saturating_mul(*b)),
                         (a, b) => {
                             let fa = a.as_f64().unwrap_or(0.0);
@@ -313,7 +353,7 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                             Value::Float(fa * fb)
                         }
                     };
-                    doc.set_path(path, next);
+                    modified |= doc.try_set_path(path, next)?;
                 }
             }
             "$min" => {
@@ -321,12 +361,16 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if path == "_id" {
                         continue;
                     }
-                    match doc.get_path(path) {
-                        None => doc.set_path(path, candidate.clone()),
-                        Some(cur) if candidate.mongo_cmp(cur) == Ordering::Less => {
-                            doc.set_path(path, candidate.clone());
-                        }
-                        _ => {}
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    let should_set = match doc.get_path(path) {
+                        None => true,
+                        Some(cur) => candidate.mongo_cmp(cur) == Ordering::Less,
+                    };
+                    if should_set {
+                        modified |= doc.try_set_path(path, candidate.clone())?;
                     }
                 }
             }
@@ -335,55 +379,76 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if path == "_id" {
                         continue;
                     }
-                    match doc.get_path(path) {
-                        None => doc.set_path(path, candidate.clone()),
-                        Some(cur) if candidate.mongo_cmp(cur) == Ordering::Greater => {
-                            doc.set_path(path, candidate.clone());
-                        }
-                        _ => {}
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    let should_set = match doc.get_path(path) {
+                        None => true,
+                        Some(cur) => candidate.mongo_cmp(cur) == Ordering::Greater,
+                    };
+                    if should_set {
+                        modified |= doc.try_set_path(path, candidate.clone())?;
                     }
                 }
             }
             "$push" => {
                 for (path, item) in fields {
-                    let mut arr = match doc.get_path(path) {
-                        Some(Value::Array(a)) => a.clone(),
-                        None => Vec::new(),
+                    validate_field_path(path)?;
+                    let (mut arr, existed) = match doc.get_path(path) {
+                        Some(Value::Array(a)) => (a.clone(), true),
+                        None => (Vec::new(), false),
                         _ => return Err(format!("Cannot $push to non-array field '{}'", path)),
                     };
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    let before_len = arr.len();
                     if let Some(each_arr) = item.get("$each").and_then(|v| v.as_array()) {
                         arr.extend(each_arr.iter().cloned());
                     } else {
                         arr.push(item.clone());
                     }
-                    doc.set_path(path, Value::Array(arr));
+                    if !existed || arr.len() != before_len {
+                        modified |= doc.try_set_path(path, Value::Array(arr))?;
+                    }
                 }
             }
             "$addToSet" => {
                 for (path, item) in fields {
-                    let mut arr = match doc.get_path(path) {
-                        Some(Value::Array(a)) => a.clone(),
-                        None => Vec::new(),
+                    validate_field_path(path)?;
+                    let (mut arr, existed) = match doc.get_path(path) {
+                        Some(Value::Array(a)) => (a.clone(), true),
+                        None => (Vec::new(), false),
                         _ => return Err(format!("Cannot $addToSet to non-array field '{}'", path)),
                     };
-                    let to_add: Vec<Value> =
-                        if let Some(each_arr) = item.get("$each").and_then(|v| v.as_array()) {
-                            each_arr.to_vec()
-                        } else {
-                            vec![item.clone()]
-                        };
-                    for v in to_add {
-                        if !arr.iter().any(|x| x.mongo_eq(&v)) {
-                            arr.push(v);
-                        }
+                    if is_id_path(path) {
+                        continue;
                     }
-                    doc.set_path(path, Value::Array(arr));
+                    let before_len = arr.len();
+                    if let Some(each_arr) = item.get("$each").and_then(|v| v.as_array()) {
+                        for v in each_arr {
+                            if !arr.iter().any(|x| x.mongo_eq(v)) {
+                                arr.push(v.clone());
+                            }
+                        }
+                    } else if !arr.iter().any(|x| x.mongo_eq(item)) {
+                        arr.push(item.clone());
+                    }
+                    if !existed || arr.len() != before_len {
+                        modified |= doc.try_set_path(path, Value::Array(arr))?;
+                    }
                 }
             }
             "$pull" => {
                 for (path, cond) in fields {
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
                     if let Some(Value::Array(a)) = doc.get_path(path) {
                         let mut arr = a.clone();
+                        let before_len = arr.len();
                         arr.retain(|el| {
                             if is_operator_object(cond) {
                                 !matches_field_condition(Some(el), cond)
@@ -393,22 +458,28 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                                 !el.mongo_eq(cond)
                             }
                         });
-                        doc.set_path(path, Value::Array(arr));
+                        if arr.len() < before_len {
+                            modified |= doc.try_set_path(path, Value::Array(arr))?;
+                        }
                     }
                 }
             }
             "$pop" => {
                 for (path, dir) in fields {
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
                     if let Some(Value::Array(a)) = doc.get_path(path) {
-                        let mut arr = a.clone();
-                        if !arr.is_empty() {
+                        if !a.is_empty() {
+                            let mut arr = a.clone();
                             if dir.as_i64().unwrap_or(1) < 0 {
                                 arr.remove(0);
                             } else {
                                 arr.pop();
                             }
+                            modified |= doc.try_set_path(path, Value::Array(arr))?;
                         }
-                        doc.set_path(path, Value::Array(arr));
                     }
                 }
             }
@@ -417,11 +488,29 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     if old_path == "_id" {
                         continue;
                     }
-                    if let Some(target_path) = new_name.as_str() {
-                        if let Some(v) = doc.get_path(old_path).cloned() {
-                            doc.unset_path(old_path);
-                            doc.set_path(target_path, v);
+                    validate_field_path(old_path)?;
+                    if is_id_path(old_path) {
+                        continue;
+                    }
+                    let Some(target_path) = new_name.as_str() else {
+                        return Err("$rename target must be a string field path".to_string());
+                    };
+                    if target_path == "_id" {
+                        continue;
+                    }
+                    let target_depth = validate_field_path(target_path)?;
+                    if is_id_path(target_path) || old_path == target_path {
+                        continue;
+                    }
+                    if let Some(v) = doc.get_path(old_path).cloned() {
+                        if target_depth.saturating_add(v.nesting_depth()) > MAX_JSON_DEPTH {
+                            return Err(format!(
+                                "JSON nesting depth exceeded (max {})",
+                                MAX_JSON_DEPTH
+                            ));
                         }
+                        modified |= doc.try_unset_path(old_path)?;
+                        modified |= doc.try_set_path(target_path, v)?;
                     }
                 }
             }
@@ -431,9 +520,14 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 for (path, _) in fields {
-                    if path != "_id" {
-                        doc.set_path(path, Value::Int(ts));
+                    if path == "_id" {
+                        continue;
                     }
+                    validate_field_path(path)?;
+                    if is_id_path(path) {
+                        continue;
+                    }
+                    modified |= doc.try_set_path(path, Value::Int(ts))?;
                 }
             }
             other => return Err(format!("Unsupported update operator '{}'", other)),
@@ -441,10 +535,19 @@ pub fn apply_update(doc: &mut Value, update: &Value) -> Result<bool, String> {
     }
 
     if let Some(id_val) = orig_id {
-        doc.insert_front("_id".to_string(), id_val);
+        if doc
+            .as_object()
+            .and_then(|e| e.first())
+            .map(|(k, _)| k.as_str())
+            != Some("_id")
+        {
+            doc.insert_front("_id".to_string(), id_val);
+            modified = true;
+        }
     }
 
-    Ok(*doc != before)
+    doc.validate_depth(MAX_JSON_DEPTH)?;
+    Ok(modified)
 }
 
 // ============================================================================
@@ -635,11 +738,11 @@ fn eval_group_stage(docs: &[Value], spec: &Value) -> Result<Vec<Value>, String> 
         .get("_id")
         .ok_or_else(|| "$group requires an '_id' field".to_string())?;
 
-    // Maintain insertion order by BTreeMap on serialized group key -> (group_id_val, Vec<&Value>)
-    let mut groups: BTreeMap<String, (Value, Vec<&Value>)> = BTreeMap::new();
+    // Maintain BTreeMap on ordered binary group key -> (group_id_val, Vec<&Value>)
+    let mut groups: BTreeMap<Vec<u8>, (Value, Vec<&Value>)> = BTreeMap::new();
     for d in docs {
         let gid = eval_expr(d, id_expr);
-        let gkey = gid.to_index_key();
+        let gkey = gid.to_ordered_index_key();
         groups
             .entry(gkey)
             .or_insert_with(|| (gid, Vec::new()))
@@ -766,4 +869,193 @@ fn eval_group_stage(docs: &[Value], spec: &Value) -> Result<Vec<Value>, String> 
         results.push(Value::Object(out_entries));
     }
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::parse_json;
+
+    #[test]
+    fn apply_update_modified_tracking_and_errors() {
+        let mut doc =
+            parse_json(r#"{"_id":"d1","n":10,"tags":["a","b"],"nested":{"x":1}}"#).unwrap();
+
+        // No-ops must return Ok(false)
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$set":{"n":10}}"#).unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$unset":{"missing":1}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$inc":{"n":0}}"#).unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$mul":{"n":1}}"#).unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$min":{"n":20}}"#).unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$max":{"n":5}}"#).unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$push":{"tags":{"$each":[]}}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$addToSet":{"tags":"a"}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$addToSet":{"tags":{"$each":["a","b"]}}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$pull":{"tags":"z"}}"#).unwrap()),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$rename":{"missing":"y","n":"n"}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$rename":{"_id":"other","n":"_id"}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+        // Empty array $pop is a no-op
+        let mut empty_arr_doc = parse_json(r#"{"_id":"e1","arr":[]}"#).unwrap();
+        assert_eq!(
+            apply_update(
+                &mut empty_arr_doc,
+                &parse_json(r#"{"$pop":{"arr":1}}"#).unwrap()
+            ),
+            Ok(false)
+        );
+
+        // Mutations return Ok(true)
+        assert_eq!(
+            apply_update(
+                &mut empty_arr_doc,
+                &parse_json(r#"{"$addToSet":{"new_arr":{"$each":[]}}}"#).unwrap()
+            ),
+            Ok(true)
+        );
+        assert_eq!(empty_arr_doc.get("new_arr"), Some(&Value::Array(vec![])));
+
+        assert_eq!(
+            apply_update(
+                &mut doc,
+                &parse_json(r#"{"$addToSet":{"tags":{"$each":["a","c"]}}}"#).unwrap()
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$pull":{"tags":"c"}}"#).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(
+            apply_update(&mut doc, &parse_json(r#"{"$pop":{"tags":1}}"#).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(
+            doc.get("tags"),
+            Some(&Value::Array(vec![Value::Str("a".into())]))
+        );
+
+        // $rename validates target_path before mutating old_path
+        assert!(apply_update(
+            &mut doc,
+            &parse_json(r#"{"$rename":{"n":"bad..path"}}"#).unwrap()
+        )
+        .is_err());
+        assert_eq!(doc.get("n"), Some(&Value::Int(10)));
+        assert!(apply_update(&mut doc, &parse_json(r#"{"$rename":{"n":""}}"#).unwrap()).is_err());
+        assert_eq!(doc.get("n"), Some(&Value::Int(10)));
+
+        let path64 = (0..64).map(|_| "k").collect::<Vec<_>>().join(".");
+        let deep_rename = Value::Object(vec![(
+            "$rename".to_string(),
+            Value::Object(vec![("nested".to_string(), Value::Str(path64.clone()))]),
+        )]);
+        assert!(apply_update(&mut doc, &deep_rename).is_err());
+        assert!(doc.get("nested").is_some());
+
+        // Replacement doc: identical returns Ok(false), modified returns Ok(true), keeps _id
+        let same_repl =
+            parse_json(r#"{"_id":"ignored","n":10,"tags":["a"],"nested":{"x":1}}"#).unwrap();
+        assert_eq!(apply_update(&mut doc, &same_repl), Ok(false));
+        assert_eq!(doc.get("_id"), Some(&Value::Str("d1".into())));
+
+        let diff_repl = parse_json(r#"{"_id":"ignored","n":99}"#).unwrap();
+        assert_eq!(apply_update(&mut doc, &diff_repl), Ok(true));
+        assert_eq!(doc.get("_id"), Some(&Value::Str("d1".into())));
+        assert_eq!(doc.get("n"), Some(&Value::Int(99)));
+        assert_eq!(doc.get("nested"), None);
+
+        // Replacement depth > 64 rejected
+        let mut deep_val = Value::Int(1);
+        for _ in 0..65 {
+            deep_val = Value::Object(vec![("k".to_string(), deep_val)]);
+        }
+        assert!(apply_update(&mut doc, &deep_val).is_err());
+
+        // Non-front _id is moved to index 0 and marked modified
+        let mut unordered = parse_json(r#"{"x":1,"_id":"u1"}"#).unwrap();
+        assert_eq!(
+            apply_update(&mut unordered, &parse_json(r#"{"$set":{"x":1}}"#).unwrap()),
+            Ok(true)
+        );
+        assert_eq!(unordered.as_object().unwrap()[0].0, "_id");
+    }
+
+    #[test]
+    fn match_pattern_and_group_exact_numeric_keys() {
+        assert!(match_pattern("Alice", "^Ali", false));
+        assert!(!match_pattern("Alice", "^ali", false));
+        assert!(match_pattern("Alice", "(?i)^ali", false));
+        assert!(match_pattern("Alice", "^ali", true));
+        assert!(match_pattern("hello_world", "foo|world$", false));
+
+        let docs = vec![
+            parse_json(r#"{"k":42,"v":1}"#).unwrap(),
+            parse_json(r#"{"k":42.0,"v":2}"#).unwrap(),
+            parse_json(r#"{"k":0,"v":3}"#).unwrap(),
+            parse_json(r#"{"k":-0.0,"v":4}"#).unwrap(),
+            parse_json(r#"{"k":9007199254740992.0,"v":5}"#).unwrap(),
+            parse_json(r#"{"k":9007199254740993,"v":6}"#).unwrap(),
+        ];
+        let pipe = parse_json(r#"[{"$group":{"_id":"$k","sum":{"$sum":"$v"}}}]"#).unwrap();
+        let out = run_aggregation(docs, pipe.as_array().unwrap()).unwrap();
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0].get("sum"), Some(&Value::Int(7)));
+        assert_eq!(out[1].get("sum"), Some(&Value::Int(3)));
+        assert_eq!(out[2].get("sum"), Some(&Value::Int(5)));
+        assert_eq!(out[3].get("sum"), Some(&Value::Int(6)));
+    }
 }

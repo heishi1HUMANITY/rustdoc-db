@@ -1,5 +1,8 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
+
+pub const MAX_JSON_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -10,6 +13,46 @@ pub enum Value {
     Str(String),
     Array(Vec<Value>),
     Object(Vec<(String, Value)>),
+}
+
+fn ordered_f64_bits(f: f64) -> u64 {
+    let bits = f.to_bits();
+    if (bits & 0x8000_0000_0000_0000) != 0 {
+        !bits
+    } else {
+        bits ^ 0x8000_0000_0000_0000
+    }
+}
+
+fn exact_num_components(v: &Value) -> Option<(u64, i16)> {
+    match v {
+        Value::Int(n) => {
+            let f = *n as f64;
+            let delta = ((*n as i128) - (f as i128)) as i16;
+            let nf = if f == 0.0 { 0.0 } else { f };
+            Some((ordered_f64_bits(nf), delta))
+        }
+        Value::Float(f) => {
+            if f.is_nan() {
+                Some((u64::MAX, i16::MAX))
+            } else {
+                let nf = if *f == 0.0 { 0.0 } else { *f };
+                Some((ordered_f64_bits(nf), 0))
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn ordered_key_prefix_upper_bound(prefix: &[u8]) -> Option<Vec<u8>> {
+    for i in (0..prefix.len()).rev() {
+        if prefix[i] < 0xFF {
+            let mut bound = prefix[..=i].to_vec();
+            bound[i] += 1;
+            return Some(bound);
+        }
+    }
+    None
 }
 
 impl Value {
@@ -93,6 +136,69 @@ impl Value {
         }
     }
 
+    pub fn nesting_depth(&self) -> usize {
+        let mut max_depth = 0usize;
+        let mut stack: Vec<(&Value, usize)> = Vec::new();
+        stack.push((self, 0));
+        while let Some((val, depth)) = stack.pop() {
+            match val {
+                Value::Array(items) => {
+                    let next = depth + 1;
+                    if next > max_depth {
+                        max_depth = next;
+                    }
+                    for item in items {
+                        stack.push((item, next));
+                    }
+                }
+                Value::Object(entries) => {
+                    let next = depth + 1;
+                    if next > max_depth {
+                        max_depth = next;
+                    }
+                    for (_, v) in entries {
+                        stack.push((v, next));
+                    }
+                }
+                _ => {
+                    if depth > max_depth {
+                        max_depth = depth;
+                    }
+                }
+            }
+        }
+        max_depth
+    }
+
+    pub fn validate_depth(&self, max_depth: usize) -> Result<(), String> {
+        let mut stack: Vec<(&Value, usize)> = Vec::new();
+        stack.push((self, 0));
+        while let Some((val, depth)) = stack.pop() {
+            match val {
+                Value::Array(items) => {
+                    let next = depth + 1;
+                    if next > max_depth {
+                        return Err(format!("JSON nesting depth exceeded (max {})", max_depth));
+                    }
+                    for item in items {
+                        stack.push((item, next));
+                    }
+                }
+                Value::Object(entries) => {
+                    let next = depth + 1;
+                    if next > max_depth {
+                        return Err(format!("JSON nesting depth exceeded (max {})", max_depth));
+                    }
+                    for (_, v) in entries {
+                        stack.push((v, next));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// ドット記法 ("stats.level" 等) によるネスト値取得
     pub fn get_path(&self, path: &str) -> Option<&Value> {
         let mut curr = self;
@@ -111,55 +217,92 @@ impl Value {
         Some(curr)
     }
 
-    /// ドット記法によるネスト値セット（中間オブジェクトがなければ自動生成）
-    pub fn set_path(&mut self, path: &str, new_val: Value) {
+    /// ドット記法によるネスト値セット（中間オブジェクトがなければ自動生成、非再帰）
+    pub fn try_set_path(&mut self, path: &str, new_val: Value) -> Result<bool, String> {
+        if path.is_empty() {
+            return Err("Invalid empty field path segment".to_string());
+        }
         let parts: Vec<&str> = path.split('.').collect();
-        Self::set_path_slice(self, &parts, new_val);
-    }
+        if parts.iter().any(|p| p.is_empty()) {
+            return Err("Invalid empty field path segment".to_string());
+        }
+        if parts.len().saturating_add(new_val.nesting_depth()) > MAX_JSON_DEPTH {
+            return Err(format!(
+                "JSON nesting depth exceeded (max {})",
+                MAX_JSON_DEPTH
+            ));
+        }
 
-    fn set_path_slice(curr: &mut Value, parts: &[&str], new_val: Value) {
-        if parts.is_empty() {
-            return;
-        }
-        if !matches!(curr, Value::Object(_)) {
-            *curr = Value::Object(Vec::new());
-        }
-        if parts.len() == 1 {
-            curr.set_top(parts[0].to_string(), new_val);
-            return;
-        }
-        if let Value::Object(entries) = curr {
-            if let Some((_, child)) = entries.iter_mut().find(|(k, _)| k == parts[0]) {
-                Self::set_path_slice(child, &parts[1..], new_val);
-            } else {
-                let mut child = Value::Object(Vec::new());
-                Self::set_path_slice(&mut child, &parts[1..], new_val);
-                entries.push((parts[0].to_string(), child));
+        let mut curr = self;
+        let mut changed = false;
+        for (idx, &seg) in parts.iter().enumerate() {
+            let is_last = idx + 1 == parts.len();
+            if !matches!(curr, Value::Object(_)) {
+                *curr = Value::Object(Vec::new());
+                changed = true;
+            }
+            if let Value::Object(entries) = curr {
+                if is_last {
+                    if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == seg) {
+                        if *existing == new_val {
+                            return Ok(changed);
+                        }
+                        *existing = new_val;
+                        return Ok(true);
+                    }
+                    entries.push((seg.to_string(), new_val));
+                    return Ok(true);
+                } else if let Some(pos) = entries.iter().position(|(k, _)| k == seg) {
+                    curr = &mut entries[pos].1;
+                } else {
+                    entries.push((seg.to_string(), Value::Object(Vec::new())));
+                    changed = true;
+                    let last_idx = entries.len() - 1;
+                    curr = &mut entries[last_idx].1;
+                }
             }
         }
+        Ok(changed)
+    }
+
+    /// ドット記法によるネストフィールド削除（非再帰）
+    pub fn try_unset_path(&mut self, path: &str) -> Result<bool, String> {
+        if path.is_empty() {
+            return Err("Invalid empty field path segment".to_string());
+        }
+        let parts: Vec<&str> = path.split('.').collect();
+        if parts.iter().any(|p| p.is_empty()) {
+            return Err("Invalid empty field path segment".to_string());
+        }
+
+        let mut curr = self;
+        for (idx, &seg) in parts.iter().enumerate() {
+            let is_last = idx + 1 == parts.len();
+            let Value::Object(entries) = curr else {
+                return Ok(false);
+            };
+            if is_last {
+                let before = entries.len();
+                entries.retain(|(k, _)| k != seg);
+                return Ok(entries.len() != before);
+            }
+            if let Some(pos) = entries.iter().position(|(k, _)| k == seg) {
+                curr = &mut entries[pos].1;
+            } else {
+                return Ok(false);
+            }
+        }
+        Ok(false)
+    }
+
+    /// ドット記法によるネスト値セット（中間オブジェクトがなければ自動生成）
+    pub fn set_path(&mut self, path: &str, new_val: Value) {
+        let _ = self.try_set_path(path, new_val);
     }
 
     /// ドット記法によるネストフィールド削除
     pub fn unset_path(&mut self, path: &str) -> bool {
-        let parts: Vec<&str> = path.split('.').collect();
-        Self::unset_path_slice(self, &parts)
-    }
-
-    fn unset_path_slice(curr: &mut Value, parts: &[&str]) -> bool {
-        if parts.is_empty() {
-            return false;
-        }
-        if let Value::Object(entries) = curr {
-            if parts.len() == 1 {
-                let before = entries.len();
-                entries.retain(|(k, _)| k != parts[0]);
-                return entries.len() != before;
-            }
-            if let Some((_, child)) = entries.iter_mut().find(|(k, _)| k == parts[0]) {
-                return Self::unset_path_slice(child, &parts[1..]);
-            }
-        }
-        false
+        self.try_unset_path(path).unwrap_or(false)
     }
 
     /// MongoDB BSON比較順序に準拠した全順序比較（ソート・インデックス・範囲検索用）
@@ -183,10 +326,12 @@ impl Value {
             (Value::Null, Value::Null) => Ordering::Equal,
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
-            (a, b) if a.as_f64().is_some() && b.as_f64().is_some() => {
-                let fa = a.as_f64().unwrap();
-                let fb = b.as_f64().unwrap();
-                fa.partial_cmp(&fb).unwrap_or(Ordering::Equal)
+            (Value::Int(_), Value::Float(_))
+            | (Value::Float(_), Value::Int(_))
+            | (Value::Float(_), Value::Float(_)) => {
+                let ca = exact_num_components(self).unwrap();
+                let cb = exact_num_components(other).unwrap();
+                ca.cmp(&cb)
             }
             (Value::Str(a), Value::Str(b)) => a.cmp(b),
             (Value::Array(a), Value::Array(b)) => {
@@ -218,9 +363,11 @@ impl Value {
     pub fn mongo_eq(&self, other: &Value) -> bool {
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => a == b,
-            (Value::Int(a), Value::Float(b)) => (*a as f64) == *b,
-            (Value::Float(a), Value::Int(b)) => *a == (*b as f64),
-            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Int(_), Value::Float(_))
+            | (Value::Float(_), Value::Int(_))
+            | (Value::Float(_), Value::Float(_)) => {
+                exact_num_components(self) == exact_num_components(other)
+            }
             _ => self == other,
         }
     }
@@ -233,14 +380,16 @@ impl Value {
             Value::Bool(b) => format!("B:{}", if *b { 1 } else { 0 }),
             Value::Int(n) => {
                 let f = *n as f64;
-                if (f as i64) == *n {
+                if (*n as i128) == (f as i128) {
                     format!("I:{}", n)
                 } else {
                     format!("I64:{}", n)
                 }
             }
             Value::Float(f) => {
-                if *f == 0.0 {
+                if f.is_nan() {
+                    "F:nan".to_string()
+                } else if *f == 0.0 {
                     "I:0".to_string()
                 } else if f.is_finite()
                     && f.fract() == 0.0
@@ -262,52 +411,108 @@ impl Value {
         }
     }
 
+    pub fn to_ordered_index_key(&self) -> Vec<u8> {
+        match self {
+            Value::Null => vec![0x00],
+            Value::Int(_) | Value::Float(_) => {
+                let (bits, delta) = exact_num_components(self).unwrap();
+                let mut key = Vec::with_capacity(11);
+                key.push(0x01);
+                key.extend_from_slice(&bits.to_be_bytes());
+                key.extend_from_slice(&((delta as u16) ^ 0x8000).to_be_bytes());
+                key
+            }
+            Value::Str(s) => {
+                let mut key = Vec::with_capacity(1 + s.len());
+                key.push(0x02);
+                key.extend_from_slice(s.as_bytes());
+                key
+            }
+            Value::Object(_) => {
+                let mut out = String::with_capacity(128);
+                out.push('\x03');
+                self.write_json_into(&mut out);
+                out.into_bytes()
+            }
+            Value::Array(_) => {
+                let mut out = String::with_capacity(128);
+                out.push('\x04');
+                self.write_json_into(&mut out);
+                out.into_bytes()
+            }
+            Value::Bool(b) => vec![0x05, if *b { 1 } else { 0 }],
+        }
+    }
+
     pub fn to_json(&self) -> String {
         let mut out = String::with_capacity(128);
-        self.write_json(&mut out);
+        self.write_json_into(&mut out);
         out
     }
 
-    fn write_json(&self, out: &mut String) {
-        match self {
-            Value::Null => out.push_str("null"),
-            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Value::Int(n) => {
-                let _ = write!(out, "{}", n);
-            }
-            Value::Float(f) => {
-                if f.is_finite() {
-                    if f.fract() == 0.0 && f.abs() < 1e15 {
-                        let _ = write!(out, "{:.1}", f);
-                    } else {
-                        let _ = write!(out, "{}", f);
+    pub fn write_json_into(&self, out: &mut String) {
+        enum Frame<'a> {
+            Val(&'a Value),
+            Lit(&'static str),
+            Key(&'a str),
+        }
+
+        let mut stack: Vec<Frame<'_>> = Vec::with_capacity(32);
+        stack.push(Frame::Val(self));
+
+        while let Some(frame) = stack.pop() {
+            match frame {
+                Frame::Lit(s) => out.push_str(s),
+                Frame::Key(k) => write_escaped_str(out, k),
+                Frame::Val(val) => match val {
+                    Value::Null => out.push_str("null"),
+                    Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+                    Value::Int(n) => {
+                        let _ = write!(out, "{}", n);
                     }
-                } else {
-                    out.push_str("null");
-                }
-            }
-            Value::Str(s) => write_escaped_str(out, s),
-            Value::Array(items) => {
-                out.push('[');
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
+                    Value::Float(f) => {
+                        if f.is_finite() {
+                            if f.fract() == 0.0 && f.abs() < 1e15 {
+                                let _ = write!(out, "{:.1}", f);
+                            } else {
+                                let _ = write!(out, "{}", f);
+                            }
+                        } else {
+                            out.push_str("null");
+                        }
                     }
-                    item.write_json(out);
-                }
-                out.push(']');
-            }
-            Value::Object(entries) => {
-                out.push('{');
-                for (i, (k, v)) in entries.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
+                    Value::Str(s) => write_escaped_str(out, s),
+                    Value::Array(items) => {
+                        if items.is_empty() {
+                            out.push_str("[]");
+                        } else {
+                            out.push('[');
+                            stack.push(Frame::Lit("]"));
+                            for (i, item) in items.iter().enumerate().rev() {
+                                stack.push(Frame::Val(item));
+                                if i > 0 {
+                                    stack.push(Frame::Lit(","));
+                                }
+                            }
+                        }
                     }
-                    write_escaped_str(out, k);
-                    out.push(':');
-                    v.write_json(out);
-                }
-                out.push('}');
+                    Value::Object(entries) => {
+                        if entries.is_empty() {
+                            out.push_str("{}");
+                        } else {
+                            out.push('{');
+                            stack.push(Frame::Lit("}"));
+                            for (i, (k, v)) in entries.iter().enumerate().rev() {
+                                stack.push(Frame::Val(v));
+                                stack.push(Frame::Lit(":"));
+                                stack.push(Frame::Key(k.as_str()));
+                                if i > 0 {
+                                    stack.push(Frame::Lit(","));
+                                }
+                            }
+                        }
+                    }
+                },
             }
         }
     }
@@ -370,8 +575,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_value(&mut self) -> Result<Value, String> {
-        if self.depth > 64 {
-            return Err("JSON nesting depth exceeded (max 64)".to_string());
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(format!(
+                "JSON nesting depth exceeded (max {})",
+                MAX_JSON_DEPTH
+            ));
         }
         self.skip_ws();
         let b = self
@@ -521,6 +729,12 @@ impl<'a> Parser<'a> {
     fn parse_array(&mut self) -> Result<Value, String> {
         self.pos += 1; // '['
         self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(format!(
+                "JSON nesting depth exceeded (max {})",
+                MAX_JSON_DEPTH
+            ));
+        }
         let mut items = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
@@ -548,7 +762,14 @@ impl<'a> Parser<'a> {
     fn parse_object(&mut self) -> Result<Value, String> {
         self.pos += 1; // '{'
         self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(format!(
+                "JSON nesting depth exceeded (max {})",
+                MAX_JSON_DEPTH
+            ));
+        }
         let mut entries: Vec<(String, Value)> = Vec::new();
+        let mut key_idx: Option<HashMap<String, usize>> = None;
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -570,10 +791,25 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             let val = self.parse_value()?;
-            if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == &key) {
+            if let Some(map) = key_idx.as_mut() {
+                if let Some(&idx) = map.get(&key) {
+                    entries[idx].1 = val;
+                } else {
+                    let idx = entries.len();
+                    map.insert(key.clone(), idx);
+                    entries.push((key, val));
+                }
+            } else if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == &key) {
                 *existing = val;
             } else {
                 entries.push((key, val));
+                if entries.len() == 16 {
+                    let mut map = HashMap::with_capacity(32);
+                    for (idx, (k, _)) in entries.iter().enumerate() {
+                        map.insert(k.clone(), idx);
+                    }
+                    key_idx = Some(map);
+                }
             }
             self.skip_ws();
             match self.peek() {
@@ -588,5 +824,285 @@ impl<'a> Parser<'a> {
                 _ => return Err(format!("Expected ',' or '}}' at byte {}", self.pos)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nested_obj(levels: usize, leaf: Value) -> Value {
+        let mut v = leaf;
+        for _ in 0..levels {
+            v = Value::Object(vec![("a".to_string(), v)]);
+        }
+        v
+    }
+
+    #[test]
+    fn depth_helpers_and_parser_symmetry() {
+        assert_eq!(Value::Null.nesting_depth(), 0);
+        assert_eq!(Value::Bool(true).nesting_depth(), 0);
+        assert_eq!(Value::Int(42).nesting_depth(), 0);
+        assert_eq!(Value::Float(1.5).nesting_depth(), 0);
+        assert_eq!(Value::Str("x".into()).nesting_depth(), 0);
+
+        assert_eq!(Value::Array(vec![]).nesting_depth(), 1);
+        assert_eq!(Value::Object(vec![]).nesting_depth(), 1);
+        assert_eq!(parse_json(r#"{"a":1}"#).unwrap().nesting_depth(), 1);
+        assert_eq!(parse_json(r#"{"a":{"b":1}}"#).unwrap().nesting_depth(), 2);
+
+        let d64_scalar = nested_obj(64, Value::Int(1));
+        assert_eq!(d64_scalar.nesting_depth(), 64);
+        assert!(d64_scalar.validate_depth(MAX_JSON_DEPTH).is_ok());
+
+        let d65_scalar = nested_obj(65, Value::Int(1));
+        assert_eq!(d65_scalar.nesting_depth(), 65);
+        assert_eq!(
+            d65_scalar.validate_depth(MAX_JSON_DEPTH),
+            Err("JSON nesting depth exceeded (max 64)".to_string())
+        );
+
+        // Parser symmetry: empty and populated containers at 64 vs 65
+        let ok_empty_arr = "[".repeat(64) + &"]".repeat(64);
+        assert_eq!(parse_json(&ok_empty_arr).unwrap().nesting_depth(), 64);
+        let bad_empty_arr = "[".repeat(65) + &"]".repeat(65);
+        assert_eq!(
+            parse_json(&bad_empty_arr),
+            Err("JSON nesting depth exceeded (max 64)".to_string())
+        );
+        let bad_70_arr = "[".repeat(70) + &"]".repeat(70);
+        assert!(parse_json(&bad_70_arr).is_err());
+
+        let ok_empty_obj = "{\"a\":".repeat(63) + "{}" + &"}".repeat(63);
+        assert_eq!(parse_json(&ok_empty_obj).unwrap().nesting_depth(), 64);
+        let ok_scalar_obj = "{\"a\":".repeat(63) + "{\"a\":1}" + &"}".repeat(63);
+        assert_eq!(parse_json(&ok_scalar_obj).unwrap().nesting_depth(), 64);
+        let bad_empty_obj = "{\"a\":".repeat(64) + "{}" + &"}".repeat(64);
+        assert_eq!(
+            parse_json(&bad_empty_obj),
+            Err("JSON nesting depth exceeded (max 64)".to_string())
+        );
+    }
+
+    #[test]
+    fn iterative_write_json_into_formatting_and_deep_value() {
+        let val = Value::Object(vec![
+            ("n".into(), Value::Null),
+            ("b".into(), Value::Bool(false)),
+            ("i".into(), Value::Int(-99)),
+            ("f_whole".into(), Value::Float(42.0)),
+            ("f_neg_zero".into(), Value::Float(-0.0)),
+            ("f_big".into(), Value::Float(1e20)),
+            ("f_nan".into(), Value::Float(f64::NAN)),
+            ("f_inf".into(), Value::Float(f64::INFINITY)),
+            (
+                "s".into(),
+                Value::Str("a\"b\\c\n\r\t\u{08}\u{0C}\u{01}".into()),
+            ),
+            ("empty_arr".into(), Value::Array(vec![])),
+            ("empty_obj".into(), Value::Object(vec![])),
+            (
+                "nested".into(),
+                Value::Array(vec![
+                    Value::Int(1),
+                    Value::Object(vec![("k".into(), Value::Str("v".into()))]),
+                ]),
+            ),
+        ]);
+        let mut buf = String::new();
+        val.write_json_into(&mut buf);
+        assert_eq!(buf, val.to_json());
+        assert_eq!(
+            buf,
+            r#"{"n":null,"b":false,"i":-99,"f_whole":42.0,"f_neg_zero":-0.0,"f_big":100000000000000000000,"f_nan":null,"f_inf":null,"s":"a\"b\\c\n\r\t\b\f\u0001","empty_arr":[],"empty_obj":{},"nested":[1,{"k":"v"}]}"#
+        );
+
+        // Deeply nested iterative serialization without stack overflow
+        let deep = nested_obj(500, Value::Int(7));
+        assert_eq!(deep.nesting_depth(), 500);
+        let s = deep.to_json();
+        assert_eq!(s, format!("{}7{}", "{\"a\":".repeat(500), "}".repeat(500)));
+    }
+
+    #[test]
+    fn parse_object_large_duplicate_keys() {
+        let mut parts = Vec::new();
+        for i in 0..30 {
+            parts.push(format!("\"k{}\":{}", i, i));
+        }
+        // Overwrite early (<16) and late (>=16) keys
+        parts.push("\"k2\":200".to_string());
+        parts.push("\"k20\":2000".to_string());
+        parts.push("\"k30\":30".to_string());
+        let json_str = format!("{{{}}}", parts.join(","));
+        let parsed = parse_json(&json_str).unwrap();
+        let entries = parsed.as_object().unwrap();
+        assert_eq!(entries.len(), 31);
+        assert_eq!(entries[2], ("k2".to_string(), Value::Int(200)));
+        assert_eq!(entries[20], ("k20".to_string(), Value::Int(2000)));
+        assert_eq!(entries[30], ("k30".to_string(), Value::Int(30)));
+    }
+
+    #[test]
+    fn try_set_and_unset_path_validation_and_mutation() {
+        let mut doc = parse_json(r#"{"a":{"b":1},"c":5}"#).unwrap();
+
+        assert_eq!(
+            doc.try_set_path("", Value::Int(1)),
+            Err("Invalid empty field path segment".to_string())
+        );
+        assert_eq!(
+            doc.try_set_path(".a", Value::Int(1)),
+            Err("Invalid empty field path segment".to_string())
+        );
+        assert_eq!(
+            doc.try_set_path("a.", Value::Int(1)),
+            Err("Invalid empty field path segment".to_string())
+        );
+        assert_eq!(
+            doc.try_set_path("a..b", Value::Int(1)),
+            Err("Invalid empty field path segment".to_string())
+        );
+
+        assert_eq!(doc.try_set_path("a.b", Value::Int(1)), Ok(false));
+        assert_eq!(doc.try_set_path("a.b", Value::Int(2)), Ok(true));
+        assert_eq!(doc.get_path("a.b"), Some(&Value::Int(2)));
+
+        // Replace scalar parent with object
+        assert_eq!(doc.try_set_path("c.d", Value::Int(9)), Ok(true));
+        assert_eq!(doc.get_path("c.d"), Some(&Value::Int(9)));
+
+        // Depth limit check: 64 segments + depth 0 scalar == 64 (ok), depth 1 obj == 65 (err)
+        let path64 = (0..64).map(|_| "k").collect::<Vec<_>>().join(".");
+        let mut d_ok = Value::Object(Vec::new());
+        assert_eq!(d_ok.try_set_path(&path64, Value::Int(1)), Ok(true));
+        assert_eq!(d_ok.nesting_depth(), 64);
+
+        let mut d_err = Value::Object(Vec::new());
+        assert_eq!(
+            d_err.try_set_path(&path64, Value::Object(Vec::new())),
+            Err("JSON nesting depth exceeded (max 64)".to_string())
+        );
+
+        assert_eq!(
+            doc.try_unset_path(""),
+            Err("Invalid empty field path segment".to_string())
+        );
+        assert_eq!(
+            doc.try_unset_path("a..b"),
+            Err("Invalid empty field path segment".to_string())
+        );
+        assert_eq!(doc.try_unset_path("missing.x"), Ok(false));
+        assert_eq!(doc.try_unset_path("a.b"), Ok(true));
+        assert_eq!(doc.try_unset_path("a.b"), Ok(false));
+    }
+
+    #[test]
+    fn exact_numeric_comparison_and_ordered_keys() {
+        assert_eq!(
+            Value::Int(42).mongo_cmp(&Value::Float(42.0)),
+            Ordering::Equal
+        );
+        assert!(Value::Int(42).mongo_eq(&Value::Float(42.0)));
+        assert_eq!(
+            Value::Int(0).mongo_cmp(&Value::Float(-0.0)),
+            Ordering::Equal
+        );
+        assert!(Value::Int(0).mongo_eq(&Value::Float(-0.0)));
+        assert!(Value::Float(-0.0).mongo_eq(&Value::Float(0.0)));
+        assert_eq!(
+            Value::Int(9_007_199_254_740_993).mongo_cmp(&Value::Float(9_007_199_254_740_992.0)),
+            Ordering::Greater
+        );
+        assert!(!Value::Int(9_007_199_254_740_993).mongo_eq(&Value::Float(9_007_199_254_740_992.0)));
+        assert_eq!(
+            Value::Int(i64::MAX).mongo_cmp(&Value::Float(9_223_372_036_854_775_808.0)),
+            Ordering::Less
+        );
+        assert_eq!(
+            Value::Int(i64::MIN).mongo_cmp(&Value::Float(-9_223_372_036_854_775_808.0)),
+            Ordering::Equal
+        );
+        assert!(Value::Int(i64::MIN).mongo_eq(&Value::Float(-9_223_372_036_854_775_808.0)));
+        assert_ne!(
+            Value::Int(i64::MAX).to_index_key(),
+            Value::Float(9_223_372_036_854_775_808.0).to_index_key()
+        );
+        assert_eq!(
+            Value::Int(0).to_index_key(),
+            Value::Float(-0.0).to_index_key()
+        );
+
+        let ordered_samples = vec![
+            Value::Null,
+            Value::Float(f64::NEG_INFINITY),
+            Value::Int(i64::MIN),
+            Value::Int(i64::MIN + 1),
+            Value::Int(-9_007_199_254_740_993),
+            Value::Float(-9_007_199_254_740_992.0),
+            Value::Int(-9_007_199_254_740_991),
+            Value::Float(-1.5),
+            Value::Int(-1),
+            Value::Float(-0.5),
+            Value::Int(0),
+            Value::Float(0.5),
+            Value::Int(1),
+            Value::Int(9_007_199_254_740_991),
+            Value::Float(9_007_199_254_740_992.0),
+            Value::Int(9_007_199_254_740_993),
+            Value::Int(i64::MAX - 1),
+            Value::Int(i64::MAX),
+            Value::Float(9_223_372_036_854_775_808.0),
+            Value::Float(f64::INFINITY),
+            Value::Float(f64::NAN),
+            Value::Str(String::new()),
+            Value::Str("a".into()),
+            Value::Str("b".into()),
+            Value::Object(vec![]),
+            Value::Object(vec![("a".into(), Value::Int(1))]),
+            Value::Array(vec![]),
+            Value::Array(vec![Value::Int(1)]),
+            Value::Bool(false),
+            Value::Bool(true),
+        ];
+
+        for i in 0..ordered_samples.len() {
+            for j in 0..ordered_samples.len() {
+                let a = &ordered_samples[i];
+                let b = &ordered_samples[j];
+                assert_eq!(a.mongo_cmp(b), i.cmp(&j), "mongo_cmp mismatch at {i}, {j}");
+                let same_composite = matches!(
+                    (a, b),
+                    (Value::Object(_), Value::Object(_)) | (Value::Array(_), Value::Array(_))
+                );
+                if !same_composite || i == j {
+                    assert_eq!(
+                        a.to_ordered_index_key().cmp(&b.to_ordered_index_key()),
+                        i.cmp(&j),
+                        "ordered key cmp mismatch at {i}, {j}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            Value::Int(0).to_ordered_index_key(),
+            Value::Float(-0.0).to_ordered_index_key()
+        );
+        assert_eq!(
+            Value::Int(42).to_ordered_index_key(),
+            Value::Float(42.0).to_ordered_index_key()
+        );
+
+        assert_eq!(ordered_key_prefix_upper_bound(&[]), None);
+        assert_eq!(ordered_key_prefix_upper_bound(&[0xFF, 0xFF]), None);
+        assert_eq!(
+            ordered_key_prefix_upper_bound(&[0x02, b'a', 0xFF]),
+            Some(vec![0x02, b'b'])
+        );
+        assert_eq!(
+            ordered_key_prefix_upper_bound(&[0x02, b'a']),
+            Some(vec![0x02, b'b'])
+        );
     }
 }

@@ -73,8 +73,13 @@ class CgiBridge(BaseHTTPRequestHandler):
             "GATEWAY_INTERFACE": "CGI/1.1",
             "REQUEST_METHOD": "POST",
             "CONTENT_LENGTH": str(n),
+            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+            "HTTP_HOST": self.headers.get("Host", ""),
+            "HTTP_ORIGIN": self.headers.get("Origin", ""),
+            "HTTP_SEC_FETCH_SITE": self.headers.get("Sec-Fetch-Site", ""),
             "HTTP_X_API_KEY": self.headers.get("X-API-Key", ""),
             "HTTP_X_STUDIO_SESSION": self.headers.get("X-Studio-Session", ""),
+            "HTTP_AUTHORIZATION": self.headers.get("Authorization", ""),
         }
         p = subprocess.run([cgi_bin], input=body, stdout=subprocess.PIPE, env=env)
         hdrs, payload = p.stdout.split(b"\r\n\r\n", 1)

@@ -18,6 +18,15 @@ pub struct CommandOutput {
     pub result: Value,
 }
 
+fn validate_cors_origin(raw: &str) -> Result<(), DbError> {
+    if raw.contains(['\r', '\n', '\0']) {
+        return Err(DbError::BadRequest(
+            "Invalid characters in cors_origin".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Primary entrypoint for CGI/CLI requests: automatically manages `auth.json` lifecycle
 /// (`studioStatus`, `studioSetup`, `studioLogin`, `studioLogout`, `studioUpdateSecurity`)
 /// alongside all 16 database actions under POSIX `flock`.
@@ -37,7 +46,7 @@ pub fn process_request(
             let cors = auth_opt
                 .as_ref()
                 .map(|a| a.cors_origin.clone())
-                .unwrap_or_else(|| "*".to_string());
+                .unwrap_or_default();
             Ok(CommandOutput {
                 action,
                 role: Role::PublicMeta,
@@ -67,19 +76,23 @@ pub fn process_request(
                         "studioSetup requires 'password' string (min 8 chars)".to_string(),
                     )
                 })?;
-            let cors_origin = req
-                .get("cors_origin")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("*")
-                .to_string();
+            let cors_origin = if let Some(co) = req.get("cors_origin").and_then(|v| v.as_str()) {
+                validate_cors_origin(co)?;
+                let trimmed = co.trim();
+                if trimmed.is_empty() {
+                    "*".to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            } else {
+                "*".to_string()
+            };
 
             let mut cfg = AuthConfig {
                 admin_key: generate_api_key("rk_admin")?,
                 readonly_key: generate_api_key("rk_ro")?,
                 allow_public_read: false,
-                cors_origin: cors_origin.clone(),
+                cors_origin,
                 ..AuthConfig::default()
             };
             cfg.set_password(pw, DEFAULT_PBKDF2_ITERATIONS)?;
@@ -91,7 +104,7 @@ pub fn process_request(
                 role: Role::Admin,
                 plan: "BOOTSTRAP".to_string(),
                 docs_examined: 0,
-                cors_origin,
+                cors_origin: String::new(),
                 result: Value::Object(vec![
                     ("initialized".to_string(), Value::Bool(true)),
                     ("session_token".to_string(), Value::Str(session_token)),
@@ -116,20 +129,22 @@ pub fn process_request(
                     "Database is not initialized yet. Run studioSetup first.".to_string(),
                 )
             })?;
+            if let Some(co) = req.get("cors_origin").and_then(|v| v.as_str()) {
+                validate_cors_origin(co)?;
+            }
             let pw = req.get("password").and_then(|v| v.as_str()).unwrap_or("");
             if !cfg.verify_password(pw) {
                 return Err(DbError::Unauthorized("Invalid studio password".to_string()));
             }
             let session_token = cfg.mint_session(now)?;
             cfg.save_atomic(engine.data_dir())?;
-            let cors = cfg.cors_origin.clone();
 
             Ok(CommandOutput {
                 action,
                 role: Role::Admin,
                 plan: "AUTH".to_string(),
                 docs_examined: 0,
-                cors_origin: cors,
+                cors_origin: String::new(),
                 result: Value::Object(vec![
                     ("session_token".to_string(), Value::Str(session_token)),
                     (
@@ -151,6 +166,9 @@ pub fn process_request(
             let auth_opt = AuthConfig::load_optional(engine.data_dir())?;
             let _ =
                 authenticate_request_state(auth_opt.as_ref(), supplied_credential, action, now)?;
+            if let Some(co) = req.get("cors_origin").and_then(|v| v.as_str()) {
+                validate_cors_origin(co)?;
+            }
             let mut cfg = auth_opt.unwrap();
             cfg.clear_session();
             cfg.save_atomic(engine.data_dir())?;
@@ -159,7 +177,7 @@ pub fn process_request(
                 role: Role::Admin,
                 plan: "AUTH".to_string(),
                 docs_examined: 0,
-                cors_origin: cfg.cors_origin,
+                cors_origin: String::new(),
                 result: Value::Object(vec![("logged_out".to_string(), Value::Bool(true))]),
             })
         }
@@ -170,6 +188,15 @@ pub fn process_request(
                 authenticate_request_state(auth_opt.as_ref(), supplied_credential, action, now)?;
             let mut cfg = auth_opt.unwrap();
 
+            if let Some(co) = req.get("cors_origin").and_then(|v| v.as_str()) {
+                validate_cors_origin(co)?;
+                let trimmed = co.trim();
+                cfg.cors_origin = if trimmed.is_empty() {
+                    "*".to_string()
+                } else {
+                    trimmed.to_string()
+                };
+            }
             if req
                 .get("rotate_admin")
                 .and_then(|v| v.as_bool())
@@ -187,28 +214,19 @@ pub fn process_request(
             if let Some(pub_read) = req.get("allow_public_read").and_then(|v| v.as_bool()) {
                 cfg.allow_public_read = pub_read;
             }
-            if let Some(co) = req.get("cors_origin").and_then(|v| v.as_str()) {
-                let trimmed = co.trim();
-                cfg.cors_origin = if trimmed.is_empty() {
-                    "*".to_string()
-                } else {
-                    trimmed.to_string()
-                };
-            }
             if let Some(new_pw) = req.get("new_password").and_then(|v| v.as_str()) {
                 if !new_pw.is_empty() {
                     cfg.set_password(new_pw, DEFAULT_PBKDF2_ITERATIONS)?;
                 }
             }
             cfg.save_atomic(engine.data_dir())?;
-            let cors = cfg.cors_origin.clone();
 
             Ok(CommandOutput {
                 action,
                 role: Role::Admin,
                 plan: "AUTH".to_string(),
                 docs_examined: 0,
-                cors_origin: cors,
+                cors_origin: String::new(),
                 result: Value::Object(vec![
                     ("admin_key".to_string(), Value::Str(cfg.admin_key)),
                     ("readonly_key".to_string(), Value::Str(cfg.readonly_key)),
@@ -221,11 +239,12 @@ pub fn process_request(
             })
         }
         _ => {
+            let _auth_guard = engine.acquire_shared()?;
             let auth_opt = AuthConfig::load_optional(engine.data_dir())?;
             let cors = auth_opt
                 .as_ref()
                 .map(|a| a.cors_origin.clone())
-                .unwrap_or_else(|| "*".to_string());
+                .unwrap_or_default();
             let role =
                 authenticate_request_state(auth_opt.as_ref(), supplied_credential, action, now)?;
             let (plan, docs_examined, result) = dispatch_command(engine, action, role, req)?;
@@ -404,5 +423,154 @@ pub fn dispatch_command(
             let res = engine.drop_collection(col)?;
             Ok(("DDL".to_string(), 0, res))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::parse_json;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CMD_TEST_SEQ: AtomicUsize = AtomicUsize::new(1);
+
+    fn temp_cmd_dir(label: &str) -> std::path::PathBuf {
+        let id = CMD_TEST_SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "rustdoc_cmd_{}_{}_{}",
+            label,
+            std::process::id(),
+            id
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn studio_cors_defaults_and_crlf_validation() {
+        let dir = temp_cmd_dir("cors_ctrl");
+        let engine = DbEngine::open(&dir).unwrap();
+
+        // Uninitialized studioStatus MUST NOT return "*"
+        let st_uninit = process_request(
+            &engine,
+            "",
+            &parse_json(r#"{"action":"studioStatus"}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(st_uninit.cors_origin, "");
+
+        // Reject CR, LF, NUL in studioSetup cors_origin
+        for bad in [
+            "https://a.com\r\nX: 1",
+            "https://a.com\n",
+            "https://a.com\0",
+        ] {
+            let req = Value::Object(vec![
+                ("action".to_string(), Value::Str("studioSetup".to_string())),
+                (
+                    "password".to_string(),
+                    Value::Str("StrongPassword!2026".to_string()),
+                ),
+                ("cors_origin".to_string(), Value::Str(bad.to_string())),
+            ]);
+            assert_eq!(
+                process_request(&engine, "", &req).err(),
+                Some(DbError::BadRequest(
+                    "Invalid characters in cors_origin".to_string()
+                ))
+            );
+        }
+
+        // Valid studioSetup stores cors_origin in result, but CommandOutput.cors_origin MUST be ""
+        let setup_out = process_request(
+            &engine,
+            "",
+            &parse_json(
+                r#"{"action":"studioSetup","password":"StrongPassword!2026","cors_origin":"https://app.example.com"}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(setup_out.cors_origin, "");
+        assert_eq!(
+            setup_out.result.get("cors_origin").and_then(|v| v.as_str()),
+            Some("https://app.example.com")
+        );
+
+        let admin_key = setup_out
+            .result
+            .get("admin_key")
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .to_string();
+
+        // studioLogin emits empty CommandOutput.cors_origin, returns stored cors_origin in result
+        let login_out = process_request(
+            &engine,
+            "",
+            &parse_json(r#"{"action":"studioLogin","password":"StrongPassword!2026"}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(login_out.cors_origin, "");
+        assert_eq!(
+            login_out.result.get("cors_origin").and_then(|v| v.as_str()),
+            Some("https://app.example.com")
+        );
+
+        // studioUpdateSecurity rejects CR/LF/NUL and updates cleanly with empty CommandOutput.cors_origin
+        let bad_upd = Value::Object(vec![
+            (
+                "action".to_string(),
+                Value::Str("studioUpdateSecurity".to_string()),
+            ),
+            (
+                "cors_origin".to_string(),
+                Value::Str("https://b.com\r".to_string()),
+            ),
+        ]);
+        assert_eq!(
+            process_request(&engine, &admin_key, &bad_upd).err(),
+            Some(DbError::BadRequest(
+                "Invalid characters in cors_origin".to_string()
+            ))
+        );
+
+        let upd_out = process_request(
+            &engine,
+            &admin_key,
+            &parse_json(
+                r#"{"action":"studioUpdateSecurity","cors_origin":"https://next.example.com"}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(upd_out.cors_origin, "");
+        assert_eq!(
+            upd_out.result.get("cors_origin").and_then(|v| v.as_str()),
+            Some("https://next.example.com")
+        );
+
+        // Regular DB command returns configured cors_origin
+        let ping_out = process_request(
+            &engine,
+            &admin_key,
+            &parse_json(r#"{"action":"ping"}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ping_out.cors_origin, "https://next.example.com");
+
+        // studioLogout emits empty CommandOutput.cors_origin
+        let logout_out = process_request(
+            &engine,
+            &admin_key,
+            &parse_json(r#"{"action":"studioLogout"}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(logout_out.cors_origin, "");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
